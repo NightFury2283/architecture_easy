@@ -1,0 +1,69 @@
+# Файл: neo4j/docker-compose.yml
+# Описание: Развертывание Neo4j — графовой базы данных
+# Neo4j имеет ВСТРОЕННЫЙ веб-интерфейс (Neo4j Browser), поэтому
+# дополнительный веб-клиент не требуется.
+
+services:
+  neo4j:
+    # Образ Neo4j Community Edition версии 5
+    # Community Edition — бесплатная версия с ограничениями
+    # (одна БД, без кластеризации)
+    image: neo4j:5.26-community
+    container_name: practice01-neo4j
+    restart: unless-stopped
+
+    # Проброс портов:
+    ports:
+      # 7474 — HTTP-порт для веб-интерфейса Neo4j Browser
+      # Это встроенный веб-клиент для выполнения Cypher-запросов
+      - "7474:7474"
+
+      # 7687 — порт протокола Bolt (бинарный протокол для подключения
+      # драйверов и приложений к Neo4j)
+      - "7687:7687"
+
+    environment:
+      # Начальный пароль для пользователя neo4j.
+      # По умолчанию логин: neo4j
+      NEO4J_AUTH: neo4j/mysecretpassword
+
+      # Настройки памяти для JVM (Neo4j написан на Java):
+      # Размер heap-памяти (начальный и максимальный).
+      # Heap используется для выполнения запросов и транзакций.
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+
+      # Размер page cache — кеш для хранения данных графа в памяти.
+      # Чем больше кеш, тем быстрее чтение данных из графа.
+      NEO4J_server_memory_pagecache_size: 256m
+
+      # Разрешить импорт файлов из любой директории
+      # (по умолчанию только из /var/lib/neo4j/import)
+      NEO4J_dbms_security_procedures_unrestricted: "apoc.*"
+
+    volumes:
+      # Данные графа (узлы, связи, свойства)
+      - neo4j_data:/data
+
+      # Логи Neo4j
+      - neo4j_logs:/logs
+
+      # Плагины (например, APOC)
+      - neo4j_plugins:/plugins
+
+    healthcheck:
+      # Проверка через HTTP-эндпоинт Neo4j
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:7474 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+volumes:
+  neo4j_data:
+    driver: local
+
+  neo4j_logs:
+    driver: local
+
+  neo4j_plugins:
+    driver: local

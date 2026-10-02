@@ -1,0 +1,85 @@
+# Файл: elasticsearch/docker-compose.yml
+# Описание: Развертывание Elasticsearch с веб-интерфейсом Kibana
+services:
+  # === Сервис 1: Elasticsearch ===
+  elasticsearch:
+    # Образ Elasticsearch версии 8.
+    # Elasticsearch — распределенная поисковая и аналитическая система.
+    image: elasticsearch:7.17.26
+    container_name: practice01-elasticsearch
+    restart: unless-stopped
+    environment:
+      # Имя узла (ноды) кластера Elasticsearch.
+      # Каждый экземпляр Elasticsearch в кластере должен иметь уникальное имя.
+      - node.name=es-node-1
+      # Имя кластера. Все ноды с одинаковым именем кластера
+      # объединяются в один кластер.
+      - cluster.name=practice-cluster
+      # Режим одного узла (single-node).
+      # Для учебных целей используем один узел без репликации.
+      # В production обычно используется кластер из 3+ узлов.
+      - discovery.type=single-node
+      # Отключаем SSL/TLS (для упрощения в учебных целях).
+      # В production ОБЯЗАТЕЛЬНО включать!
+      - xpack.security.enabled=false
+      # Ограничение Java heap (Elasticsearch написан на Java).
+      # ES_JAVA_OPTS задает параметры JVM.
+      # -Xms512m — начальный размер heap
+      # -Xmx512m — максимальный размер heap
+      # Рекомендуется устанавливать оба значения одинаковыми.
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+      # Отключаем Machine Learning (требует много ресурсов)
+      - xpack.ml.enabled=false
+    ports:
+      # 9200 — HTTP REST API (основной порт для запросов)
+      - "9200:9200"
+      # 9300 — порт для межузлового взаимодействия (transport).
+      # Используется для общения между нодами кластера.
+      - "9300:9300"
+    volumes:
+      # Данные индексов Elasticsearch
+      - es_data:/usr/share/elasticsearch/data
+    # Ограничение ресурсов (Elasticsearch может потреблять много памяти)
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    # Увеличиваем лимит на количество mmap-областей памяти.
+    # Elasticsearch использует mmap для работы с файлами индексов.
+    # Без этой настройки ES может не запуститься.
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # === Сервис 2: Kibana (веб-интерфейс) ===
+  kibana:
+    # Kibana — мощный веб-интерфейс для Elasticsearch.
+    # Позволяет визуализировать данные, выполнять запросы,
+    # строить дашборды и многое другое.
+    image: kibana:7.17.26
+    container_name: practice01-kibana
+    restart: unless-stopped
+    environment:
+      # URL для подключения к Elasticsearch.
+      # Используем имя сервиса из docker-compose.
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    # Веб-интерфейс Kibana доступен на http://localhost:5601
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+volumes:
+  es_data:
+    driver: local

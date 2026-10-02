@@ -1,0 +1,80 @@
+# Файл: redis/docker-compose.yml
+# Описание: Развертывание Redis с веб-интерфейсом Redis Commander
+# Версия формата Docker Compose файла (необязательно для Docker Compose V2,
+# но указывается для совместимости)
+
+# контейнеры
+services:
+  # === Сервис 1: Redis-сервер ===
+  redis:
+    # Образ Redis из Docker Hub. Тег "7-alpine" означает:
+    #   7 — мажорная версия Redis
+    #   alpine — легковесный образ на базе Alpine Linux (~5 MB вместо ~100 MB)
+    image: redis:7-alpine
+    # Имя контейнера для удобства идентификации
+    # (по умолчанию Docker генерирует случайное имя)
+    container_name: practice01-redis
+    # Политика перезапуска контейнера:
+    #   "unless-stopped" — контейнер перезапускается автоматически,
+    #   если он был остановлен не вручную (например, при перезагрузке хоста)
+    restart: unless-stopped
+    # Проброс портов: <порт_хоста>:<порт_контейнера>
+    # 6379 — стандартный порт Redis
+    # После запуска Redis будет доступен на localhost:6379
+    ports:
+      - "6379:6379"
+    # Тома (volumes) для постоянного хранения данных.
+    # Без этой настройки данные пропадут после удаления контейнера.
+    # "redis_data" — именованный том Docker, монтируется в /data внутри контейнера,
+    # где Redis сохраняет дампы (RDB) и AOF-файлы.
+    volumes:
+      - redis_data:/data
+    # Команда запуска Redis-сервера с дополнительными параметрами:
+    #   --requirepass mypassword  — установить пароль для подключения
+    #   --maxmemory 256mb         — ограничить использование памяти (256 МБ)
+    #   --maxmemory-policy allkeys-lru — при превышении лимита памяти
+    #                                    удалять наименее используемые ключи
+    command: >
+      redis-server
+      --requirepass mypassword
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    # Проверка здоровья (healthcheck) — Docker будет периодически проверять,
+    # что Redis отвечает на команду PING.
+    healthcheck:
+      # Команда проверки: redis-cli подключается с паролем и отправляет PING
+      test: ["CMD", "redis-cli", "-a", "mypassword", "ping"]
+      # Интервал между проверками
+      interval: 10s
+      # Максимальное время ожидания ответа
+      timeout: 5s
+      # Количество неудачных попыток, после которых контейнер считается unhealthy
+      retries: 3
+
+  # === Сервис 2: Redis Commander (веб-интерфейс) ===
+  redis-commander:
+    # Образ Redis Commander — веб-клиент для управления Redis
+    image: rediscommander/redis-commander:latest
+    container_name: practice01-redis-commander
+    restart: unless-stopped
+    # Переменные окружения для настройки Redis Commander:
+    environment:
+      # Хост Redis-сервера. Используется имя сервиса из docker-compose (redis),
+      # так как контейнеры находятся в одной Docker-сети
+      - REDIS_HOSTS=local:redis:6379:0:mypassword
+    # Веб-интерфейс будет доступен на http://localhost:8081
+    ports:
+      - "8081:8081"
+    # Этот сервис запустится только после того, как Redis будет готов (healthy)
+    depends_on:
+      redis:
+        condition: service_healthy
+
+# Определение именованных томов.
+# Docker создаст том "redis_data" и будет хранить данные
+# в специальной директории на хост-машине.
+volumes:
+  redis_data:
+    # Драйвер хранения. "local" — стандартный, хранит данные
+    # на файловой системе хоста
+    driver: local

@@ -1,0 +1,82 @@
+# Файл: postgresql/docker-compose.yml
+# Описание: Развертывание PostgreSQL с веб-интерфейсом pgAdmin 4
+
+services:
+  # === Сервис 1: PostgreSQL-сервер ===
+  postgres:
+    # Образ PostgreSQL версии 16 на базе Alpine Linux.
+    # PostgreSQL — мощная объектно-реляционная СУБД с открытым исходным кодом.
+    image: postgres:16-alpine
+    container_name: practice01-postgres
+    restart: unless-stopped
+    environment:
+      # Имя суперпользователя (по умолчанию "postgres")
+      POSTGRES_USER: admin
+      # Пароль суперпользователя (ОБЯЗАТЕЛЬНЫЙ параметр)
+      POSTGRES_PASSWORD: secret
+      # Имя базы данных, создаваемой при инициализации
+      # (по умолчанию совпадает с POSTGRES_USER)
+      POSTGRES_DB: practice_db
+      # Кодировка базы данных
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+      # Директория данных внутри контейнера
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      # 5432 — стандартный порт PostgreSQL
+      - "5432:5432"
+    volumes:
+      # Том для данных PostgreSQL
+      - postgres_data:/var/lib/postgresql/data
+      # Скрипты инициализации: все .sql и .sh файлы из этой директории
+      # будут выполнены при ПЕРВОМ запуске контейнера (в алфавитном порядке).
+      # Это удобно для создания начальной схемы БД.
+      # - ./init-scripts:/docker-entrypoint-initdb.d
+    # Параметры запуска PostgreSQL для оптимизации под учебные цели:
+    command: >
+      postgres
+      -c shared_buffers=128MB
+      -c max_connections=100
+      -c log_statement=all
+      -c log_destination=stderr
+    # shared_buffers=128MB  — размер буферного кеша (по умолчанию 128KB,
+    #                         рекомендуется 25% от RAM для production)
+    # max_connections=100   — максимальное количество подключений
+    # log_statement=all     — логировать ВСЕ SQL-запросы (полезно для обучения)
+    # log_destination=stderr — направлять логи в stderr (виден через docker logs)
+    healthcheck:
+      # pg_isready — утилита для проверки готовности PostgreSQL
+      test: ["CMD-SHELL", "pg_isready -U admin -d practice_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # === Сервис 2: pgAdmin 4 (веб-интерфейс) ===
+  pgadmin:
+    # pgAdmin 4 — полнофункциональный веб-клиент для PostgreSQL.
+    # Позволяет управлять базами данных, выполнять SQL-запросы,
+    # просматривать структуру БД, импортировать/экспортировать данные.
+    image: dpage/pgadmin4:9.17
+    container_name: practice01-pgadmin
+    restart: unless-stopped
+    environment:
+      # Email для входа в pgAdmin (используется как логин)
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      # Пароль для входа в pgAdmin
+      PGADMIN_DEFAULT_PASSWORD: admin
+      # Отключить отправку статистики использования
+      PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: "False"
+    ports:
+      # Веб-интерфейс pgAdmin доступен на http://localhost:8083
+      - "8083:80"
+    volumes:
+      # Том для хранения настроек pgAdmin (сохраненные серверы и т.д.)
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+    driver: local
+  pgadmin_data:
+    driver: local

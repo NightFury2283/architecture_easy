@@ -1,0 +1,65 @@
+# Файл: mongodb/docker-compose.yml
+# Описание: Развертывание MongoDB с веб-интерфейсом Mongo Express
+services:
+  # === Сервис 1: MongoDB-сервер ===
+  mongodb:
+    # Образ MongoDB версии 7.
+    # MongoDB — документоориентированная NoSQL СУБД.
+    image: mongo:7
+    container_name: practice01-mongodb
+    restart: unless-stopped
+    # Переменные окружения для инициализации MongoDB:
+    environment:
+      # Имя пользователя root (администратор).
+      # MongoDB создаст этого пользователя при первом запуске.
+      MONGO_INITDB_ROOT_USERNAME: admin
+      # Пароль пользователя root
+      MONGO_INITDB_ROOT_PASSWORD: secret
+      # Имя базы данных, которая будет создана при инициализации
+      MONGO_INITDB_DATABASE: practice_db
+    # Проброс порта: 27017 — стандартный порт MongoDB
+    ports:
+      - "27017:27017"
+    # Том для хранения данных MongoDB.
+    # /data/db — стандартная директория хранения данных MongoDB внутри контейнера.
+    volumes:
+      - mongodb_data:/data/db
+    # Дополнительные параметры запуска MongoDB:
+    #   --wiredTigerCacheSizeGB 0.5 — ограничить кеш движка WiredTiger до 0.5 ГБ
+    #                                 (по умолчанию MongoDB может забрать до 50% RAM)
+    command: mongod --wiredTigerCacheSizeGB 0.5
+    # Проверка здоровья: mongosh выполняет команду db.adminCommand('ping')
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')", "-u", "admin", "-p", "secret", "--authenticationDatabase", "admin", "--quiet"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # === Сервис 2: Mongo Express (веб-интерфейс) ===
+  mongo-express:
+    # Mongo Express — легковесный веб-клиент для MongoDB
+    image: mongo-express:1-20-alpine3.19
+    container_name: practice01-mongo-express
+    restart: unless-stopped
+    environment:
+      # Учетные данные для подключения Mongo Express к MongoDB
+      ME_CONFIG_MONGODB_ADMINUSERNAME: admin
+      ME_CONFIG_MONGODB_ADMINPASSWORD: secret
+      # URL подключения к MongoDB.
+      # "mongodb" — имя сервиса в docker-compose, Docker автоматически
+      # разрешает его в IP-адрес контейнера.
+      ME_CONFIG_MONGODB_URL: mongodb://admin:secret@mongodb:27017/
+      # Учетные данные для входа в веб-интерфейс Mongo Express
+      ME_CONFIG_BASICAUTH_USERNAME: admin
+      ME_CONFIG_BASICAUTH_PASSWORD: admin
+    # Веб-интерфейс доступен на http://localhost:8082
+    ports:
+      - "8082:8081"
+    # Запускать только после готовности MongoDB
+    depends_on:
+      mongodb:
+        condition: service_healthy
+
+volumes:
+  mongodb_data:
+    driver: local
