@@ -1,0 +1,171 @@
+import psycopg2
+import psycopg2.extras as ex
+from pymongo import MongoClient
+from neo4j import GraphDatabase
+import redis
+from elasticsearch import Elasticsearch, helpers
+
+# --- 1. PostgreSQL ---
+
+
+def load_pg(ds, dsn):
+    print("Загрузка в PostgreSQL...")
+    conn = psycopg2.connect(dsn)
+    cur = conn.cursor()
+
+    cur.execute("TRUNCATE university, institute, department, specialty, department_specialty, "
+                "lecture_course, lecture, lecture_material, student_group, student, "
+                "schedule, attendance CASCADE")
+
+    def ins(table, rows):
+        if not rows:
+            return
+        cols = list(rows[0].keys())
+        query = f"INSERT INTO {table} ({','.join(cols)}) VALUES %s"
+        ex.execute_values(
+            cur, query, [tuple(r[c] for c in cols) for r in rows], page_size=5000)
+
+    tables_map = {
+        "university": "universities", "institute": "institutes",
+        "department": "departments", "specialty": "specialties",
+        "department_specialty": "department_specialty", "student_group": "groups",
+        "student": "students", "lecture_course": "lecture_courses",
+        "lecture": "lectures", "lecture_material": "lecture_materials",
+        "schedule": "schedules", "attendance": "attendances"
+    }
+
+    for table, ds_key in tables_map.items():
+        ins(table, ds[ds_key])
+
+    conn.commit()
+    conn.close()
+
+
+def _batches(rows, size=1000):
+    for i in range(0, len(rows), size):
+        yield rows[i:i + size]
+
+
+# --- 2. Redis: student:{номер зачётки} ---
+def load_redis(ds, host="localhost", port=6379, password=None):
+    print("Загрузка в Redis...")
+    r = redis.Redis(host=host, port=port, password=password, decode_responses=True)
+    r.flushdb()
+    pipe = r.pipeline()
+    for s in ds["students"]:
+        pipe.hset(f"student:{s['student_card_number']}", mapping={
+            "id": s["id"], "student_card_number": s["student_card_number"],
+            "first_name": s["first_name"], "last_name": s["last_name"],
+            "patronymic": s["patronymic"], "email": s["email"],
+            "enrollment_date": s["enrollment_date"].isoformat(),
+            "group_id": s["group_id"], "department_id": s["department_id"]})
+    pipe.execute()
+
+
+# --- 3. Elasticsearch 7.17: specialties, lecture_materials, courses ---
+def load_es(ds, url):
+    print("Загрузка в Elasticsearch...")
+    es = Elasticsearch(url)
+    russian_text = {"type": "text", "analyzer": "russian"}
+    mappings = {
+        "specialties": {"name": russian_text, "code": {"type": "keyword"}},
+        "lecture_materials": {"content_text": russian_text, "lecture_id": {"type": "keyword"}},
+        "courses": {"name": russian_text, "semester": {"type": "integer"},
+                    "specialty_id": {"type": "keyword"}},
+    }
+    for index, properties in mappings.items():
+        if es.indices.exists(index=index):
+            es.indices.delete(index=index)
+        es.indices.create(index=index, body={"mappings": {"properties": properties}})
+
+    actions = [{"_index": "specialties", "_id": sp["id"],
+                "_source": {"name": sp["name"], "code": sp["code"]}} for sp in ds["specialties"]]
+    actions += [{"_index": "courses", "_id": c["id"],
+                 "_source": {"name": c["name"], "semester": c["semester"],
+                             "specialty_id": c["specialty_id"]}} for c in ds["lecture_courses"]]
+    actions += [{"_index": "lecture_materials", "_id": m["id"],
+                 "_source": {"content_text": m["content_text"], "lecture_id": m["lecture_id"]}}
+                for m in ds["lecture_materials"]]
+    helpers.bulk(es, actions)
+    es.indices.refresh(index=",".join(mappings))
+
+
+# --- 4. MongoDB: университет -> институты -> кафедры -> группы -> студенты ---
+def load_mongo(ds, uri):
+    print("Загрузка в MongoDB...")
+    db = MongoClient(uri)["university"]
+    db.organization.drop()
+
+    dep_of_spec = {x["specialty_id"]: x["department_id"]
+                   for x in ds["department_specialty"] if x["is_primary"]}
+    students_by_group = {}
+    for s in ds["students"]:
+        students_by_group.setdefault(s["group_id"], []).append({
+            "_id": s["id"], "student_card_number": s["student_card_number"],
+            "full_name": f"{s['last_name']} {s['first_name']} {s['patronymic']}"})
+    groups_by_dep = {}
+    for g in ds["groups"]:
+        groups_by_dep.setdefault(dep_of_spec[g["specialty_id"]], []).append(
+            {"_id": g["id"], "name": g["name"], "students": students_by_group.get(g["id"], [])})
+
+    universities = []
+    for u in ds["universities"]:
+        institutes = []
+        for i in (x for x in ds["institutes"] if x["university_id"] == u["id"]):
+            departments = [{"_id": d["id"], "name": d["name"], "short_name": d["short_name"],
+                            "groups": groups_by_dep.get(d["id"], [])}
+                           for d in ds["departments"] if d["institute_id"] == i["id"]]
+            institutes.append({"_id": i["id"], "name": i["name"], "short_name": i["short_name"],
+                               "departments": departments})
+        universities.append({"_id": u["id"], "name": u["name"], "short_name": u["short_name"],
+                             "institutes": institutes})
+    db.organization.insert_many(universities)
+
+
+# --- 5. Neo4j: Student -> StudentGroup -> Schedule -> Lecture <- Course (attendance НЕ храним) ---
+def load_neo4j(ds, uri, user, pwd):
+    print("Загрузка в Neo4j...")
+    driver = GraphDatabase.driver(uri, auth=(user, pwd))
+    with driver.session() as s:
+        s.run("MATCH (n) DETACH DELETE n")
+        for label in ["Student", "StudentGroup", "Department", "Specialty",
+                      "Course", "Lecture", "Schedule"]:
+            s.run(f"CREATE CONSTRAINT {label.lower()}_pg IF NOT EXISTS "
+                  f"FOR (n:{label}) REQUIRE n.pg_id IS UNIQUE")
+
+        def run(query, rows):
+            for batch in _batches(rows):
+                s.run(query, rows=batch)
+
+        schedules = [{"id": x["id"], "group_id": x["group_id"], "lecture_id": x["lecture_id"],
+                      "date": x["scheduled_date"]} for x in ds["schedules"]]
+
+        # узлы
+        run("UNWIND $rows AS r MERGE (n:Department {pg_id: r.id}) SET n.name = r.name", ds["departments"])
+        run("UNWIND $rows AS r MERGE (n:Specialty {pg_id: r.id}) SET n.name = r.name", ds["specialties"])
+        run("UNWIND $rows AS r MERGE (n:StudentGroup {pg_id: r.id}) SET n.name = r.name", ds["groups"])
+        run("UNWIND $rows AS r MERGE (n:Student {pg_id: r.id}) "
+            "SET n.last_name = r.last_name, n.student_card_number = r.student_card_number", ds["students"])
+        run("UNWIND $rows AS r MERGE (n:Course {pg_id: r.id}) SET n.name = r.name", ds["lecture_courses"])
+        run("UNWIND $rows AS r MERGE (n:Lecture {pg_id: r.id}) "
+            "SET n.title = r.title, n.type = r.lecture_type", ds["lectures"])
+        run("UNWIND $rows AS r MERGE (n:Schedule {pg_id: r.id}) SET n.date = r.date", schedules)
+
+        # связи
+        run("UNWIND $rows AS r MATCH (d:Department {pg_id: r.department_id}), (sp:Specialty {pg_id: r.specialty_id}) "
+            "MERGE (d)-[:HAS_SPECIALTY]->(sp)", ds["department_specialty"])
+        run("UNWIND $rows AS r MATCH (g:StudentGroup {pg_id: r.id}), (sp:Specialty {pg_id: r.specialty_id}) "
+            "MERGE (g)-[:STUDIES]->(sp)", ds["groups"])
+        run("UNWIND $rows AS r MATCH (st:Student {pg_id: r.id}), (g:StudentGroup {pg_id: r.group_id}) "
+            "MERGE (st)-[:MEMBER_OF]->(g)", ds["students"])
+        run("UNWIND $rows AS r MATCH (st:Student {pg_id: r.id}), (d:Department {pg_id: r.department_id}) "
+            "MERGE (st)-[:BELONGS_TO]->(d)", ds["students"])
+        run("UNWIND $rows AS r MATCH (sp:Specialty {pg_id: r.specialty_id}), (c:Course {pg_id: r.id}) "
+            "MERGE (sp)-[:HAS_COURSE]->(c)", ds["lecture_courses"])
+        run("UNWIND $rows AS r MATCH (c:Course {pg_id: r.course_id}), (l:Lecture {pg_id: r.id}) "
+            "MERGE (c)-[:HAS_LECTURE]->(l)", ds["lectures"])
+        run("UNWIND $rows AS r MATCH (g:StudentGroup {pg_id: r.group_id}), (sc:Schedule {pg_id: r.id}) "
+            "MERGE (g)-[:HAS_SCHEDULE]->(sc)", schedules)
+        run("UNWIND $rows AS r MATCH (sc:Schedule {pg_id: r.id}), (l:Lecture {pg_id: r.lecture_id}) "
+            "MERGE (sc)-[:FOR_LECTURE]->(l)", schedules)
+    driver.close()

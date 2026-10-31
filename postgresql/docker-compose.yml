@@ -30,7 +30,7 @@ services:
       # Скрипты инициализации: все .sql и .sh файлы из этой директории
       # будут выполнены при ПЕРВОМ запуске контейнера (в алфавитном порядке).
       # Это удобно для создания начальной схемы БД.
-      # - ./init-scripts:/docker-entrypoint-initdb.d
+      - ./init-scripts:/docker-entrypoint-initdb.d
     # Параметры запуска PostgreSQL для оптимизации под учебные цели:
     command: >
       postgres

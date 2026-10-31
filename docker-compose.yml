@@ -1,0 +1,10 @@
+name: practice-network # общее имя сети для всех баз
+
+include:
+  - postgresql/docker-compose.yml
+  - redis/docker-compose.yml
+  - mongodb/docker-compose.yml
+  - neo4j/docker-compose.yml
+  - elasticsearch/docker-compose.yml
+  - generator/docker-compose.yml
+  - labs/docker-compose.yml
