@@ -1,0 +1,55 @@
+@startuml 04_dfd
+title DFD — формирование отчётов (нотация Йордана–Кода)
+allowmixing
+skinparam dpi 170
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam ArrowColor #334155
+skinparam ArrowFontSize 12
+skinparam nodesep 65
+skinparam ranksep 55
+skinparam usecase {
+  BackgroundColor #E8F0FA
+  BorderColor #334155
+  FontSize 15
+}
+skinparam rectangle<<store>> {
+  BackgroundColor transparent
+  BorderColor transparent
+  FontName Monospaced
+  FontSize 13
+}
+hide stereotype
+rectangle "Пользователь" as User #FFFFFF
+usecase "1.0\nAPI Gateway\nВход, user JWT, маршрутизация\nВыдача service JWT RS256" as Gateway
+usecase "2.0\nСервисы ЛР1–ЛР3\nФормирование отчёта\nПроверка service JWT" as Reports
+rectangle "────────────────────\nD1 PostgreSQL\n────────────────────" <<store>> as PG
+rectangle "────────────────────\nD2 Neo4j\n────────────────────" <<store>> as Neo
+rectangle "────────────────────\nD3 Elasticsearch\n────────────────────" <<store>> as ES
+rectangle "────────────────────\nD4 Redis\n────────────────────" <<store>> as Redis
+rectangle "────────────────────\nD5 MongoDB\n────────────────────" <<store>> as Mongo
+User -up-> Gateway : логин, пароль; параметры;\nпользовательский JWT
+Gateway -down-> User : пользовательский JWT;\nJSON-отчёт / ошибка
+Gateway -left-> Reports : номер ЛР, параметры;\nотдельный service JWT
+Reports -right-> Gateway : JSON-отчёт / ошибка
+Reports -up-> Neo : ЛР1: группы, lecture_id, период;\nЛР2–3: фильтры и ID (план)
+Neo -down-> Reports : schedule_id, lecture_id;\nстуденты групп с учётом ELECTED
+Reports -left-> ES : ЛР1: слово или фраза
+ES -right-> Reports : lecture_id материалов с термином
+Reports -down-> PG : ЛР1: lecture_id, schedule_id, недели;\nЛР2–3: фильтры (план)
+PG -up-> Reports : группы, курсы; посещения;\nкарточки при промахах Redis
+Reports -up-> Redis : номера зачёток;\nвосстановленная карточка + TTL;\nЛР3: карточки (план)
+Redis -down-> Reports : карточки студентов
+Reports -down-> Mongo : department_id
+Mongo -up-> Reports : кафедра → институт → вуз
+note bottom of Reports
+  Реализована ЛР1. ЛР2 и ЛР3 — целевая архитектура.
+  Запись в Redis при восстановлении: карточка + TTL 24 часа.
+  Генератор показан отдельно в C4: DFD описывает запросы отчётов.
+  Посещения — только PostgreSQL; в Neo4j — учебные связи.
+end note
+legend bottom
+  Прямоугольник — внешняя сущность; овал — процесс.
+  Две параллельные линии — хранилище; стрелка — именованный поток данных.
+endlegend
+@enduml

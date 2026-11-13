@@ -1,0 +1,79 @@
+@startuml 03_request_routing
+title Маршрутизация запросов: лабораторная №1 (Read Path)
+
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+
+actor "Аналитик" as user
+box "Docker-сеть practice-network" #F7F7F7
+  participant "API Gateway\n:8000 (published)" as gw
+  participant "Lab1-service\n:8001 (expose only)" as lab
+  database "Elasticsearch" as es
+  database "PostgreSQL\n(app_lab, SELECT)" as pg
+  database "MongoDB" as mg
+  database "Neo4j" as n4
+  database "Redis" as rd
+end box
+
+autonumber "<b>0."
+
+== Аутентификация ==
+user -> gw : POST /api/v1/auth/login\n(form: username, password)
+alt логин и пароль совпадают с .env
+  gw --> user : 200 {access_token: user JWT HS256, expires_in: 43200}\nsub, iss, aud, iat, exp, token_type=user
+else неверные логин / пароль
+  gw --> user : 401
+end
+
+== Запрос отчёта ==
+user -> gw : GET /api/v1/labs/lab1/attendance-report\n?term&period_start&period_end&limit\nAuthorization: Bearer JWT
+gw -> gw : verify_jwt + валидация параметров
+break нет / невалидный / просроченный JWT
+  gw --> user : 401
+end
+gw -> gw : create_service_token('lab1-service')\nRS256: закрытый RSA-ключ, exp = +60 секунд\niss/sub = api-gateway, aud = lab1-service, token_type=service
+gw -> lab : HTTP GET тот же путь и query\nAuthorization: Bearer SERVICE_JWT
+break сервис лабы недоступен
+  gw --> user : 503
+end
+lab -> lab : verify_service_token: открытый RSA-ключ\nRS256; обязательные exp, iat, iss, aud, sub, token_type\nПользовательский JWT не принимается\nperiod_start > period_end → 400
+
+lab -> es : match_phrase lecture_materials.content_text = term
+es --> lab : lecture_id[] (до 10 000)
+
+lab -> pg : lecture → lecture_course → student_group\n→ specialty, department (lecture_type = 'Лекция')
+pg --> lab : группы-кандидаты + специальность, кафедра\n(курсы периода считаются после Neo4j)
+
+lab -> mg : organization.find(departments._id IN …)\nprojection: только названия
+mg --> lab : кафедра → институт, университет
+
+lab -> n4 : StudentGroup → Schedule → Lecture ← Course\nфильтр: группы, lecture_id, тип, Schedule.date в периоде;\nStudent -[:MEMBER_OF]-> группа\n(курс по выбору — только при Student -[:ELECTED]-> Course)
+n4 --> lab : по группе и курсу: schedule_id[], lecture_id[],\nстуденты {id, card}
+
+lab -> pg : курсы и COUNT(lecture.id) по уникальным\nlecture_id из расписания выбранного периода
+pg --> lab : matched_courses и matched_lectures за период
+
+lab -> pg : attendance: COUNT(*) FILTER (WHERE is_present)\nWHERE schedule_id = ANY(…)\nAND week_start_date = ANY(понедельники периода)
+note right of pg : partition pruning:\nчитаются только партиции\nнедель периода
+pg --> lab : attended по student_id
+
+lab -> lab : процент = attended / planned × 100;\nсортировка ↑, top limit
+
+lab -> rd : pipeline HGETALL student:{зачётка}
+rd --> lab : профили
+opt отсутствующие или неполные карточки
+  lab -> pg : SELECT student WHERE student_card_number = ANY(…)
+  pg --> lab : профили
+  lab -> rd : pipeline DEL повреждённой карточки + HSET + EXPIRE 86400
+end
+
+lab --> gw : 200 ReportResponse\n(students[], matched_courses[], steps[])
+gw --> user : ответ и статус сервиса как есть
+
+note over lab, rd
+  Ошибка хранилища или несогласованность обязательных данных → HTTP 503.
+  Нет найденных лекций, групп или расписания периода → 200 с пустым students.
+end note
+@enduml

@@ -8,3 +8,7 @@ include:
   - elasticsearch/docker-compose.yml
   - generator/docker-compose.yml
   - labs/docker-compose.yml
+
+networks:
+  default:
+    name: practice-network

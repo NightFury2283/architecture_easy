@@ -1,5 +1,6 @@
 services:
   generator:
+    profiles: ["seed"]
     build: .
     container_name: practice-generator
     environment:
@@ -14,4 +15,12 @@ services:
       ES_URL: "http://elasticsearch:9200"
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      elasticsearch:
         condition: service_healthy

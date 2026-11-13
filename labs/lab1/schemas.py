@@ -5,13 +5,22 @@ from pydantic import BaseModel
 
 
 class Step(BaseModel):
+    """Шаг выполнения запроса: хранилище, действие, результат."""
     store: str
     action: str
     result: str
 
 
+class CourseMatch(BaseModel):
+    """Курс с найденными лекциями, назначенными в выбранном периоде."""
+    course_id: str
+    course_name: str
+    semester: int
+    lectures_count: int
+
+
 class StudentReport(BaseModel):
-    # полная информация о студенте
+    """Строка отчёта: полная информация о студенте и его посещаемость."""
     student_id: str
     student_card_number: str
     last_name: str
@@ -26,22 +35,17 @@ class StudentReport(BaseModel):
     department_name: str
     institute_name: Optional[str] = None
     university_name: Optional[str] = None
-    # процент посещения
     planned_lectures: int
     attended_lectures: int
     attendance_percent: float
-    # период отчёта
-    period_start: date
-    period_end: date
-    # термин в занятиях курса
-    term: str
-    term_courses: list[str]
-    term_lectures: list[str]
 
 
 class ReportResponse(BaseModel):
+    """Отчёт: период, термин в занятиях курсов, студенты и последовательность выполнения."""
     term: str
     period_start: date
     period_end: date
+    matched_lectures: int  # уникальные lecture.id, не занятия всех групп
+    matched_courses: list[CourseMatch]
     students: list[StudentReport]
     steps: list[Step]

@@ -76,6 +76,7 @@ CREATE TABLE lecture_course (
   name VARCHAR NOT NULL,
   semester INT NOT NULL,
   total_hours INT,
+  is_elective BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ DEFAULT now(), created_by TEXT DEFAULT current_user,
   updated_at TIMESTAMPTZ DEFAULT now(), updated_by TEXT DEFAULT current_user
 );
@@ -83,11 +84,13 @@ CREATE TABLE lecture_course (
 CREATE TABLE lecture (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   course_id UUID NOT NULL REFERENCES lecture_course(id),
+  department_id UUID NOT NULL REFERENCES department(id),
   title VARCHAR NOT NULL,
   annotation TEXT,
   lecture_type VARCHAR NOT NULL,
   order_number INT NOT NULL,
   requires_equipment BOOLEAN NOT NULL DEFAULT false,
+  is_special_discipline BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ DEFAULT now(), created_by TEXT DEFAULT current_user,
   updated_at TIMESTAMPTZ DEFAULT now(), updated_by TEXT DEFAULT current_user
 );
@@ -106,6 +109,7 @@ CREATE TABLE lecture_material (
 CREATE TABLE student_group (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   specialty_id UUID NOT NULL REFERENCES specialty(id),
+  department_id UUID NOT NULL REFERENCES department(id),
   name VARCHAR NOT NULL UNIQUE,
   enrollment_year INT NOT NULL,
   curator VARCHAR,
@@ -125,6 +129,16 @@ CREATE TABLE student (
   enrollment_date DATE,
   created_at TIMESTAMPTZ DEFAULT now(), created_by TEXT DEFAULT current_user,
   updated_at TIMESTAMPTZ DEFAULT now(), updated_by TEXT DEFAULT current_user
+);
+
+-- Запись студента на курс по выбору (M:N студент и курс)
+CREATE TABLE student_course (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  student_id UUID NOT NULL REFERENCES student(id),
+  course_id UUID NOT NULL REFERENCES lecture_course(id),
+  created_at TIMESTAMPTZ DEFAULT now(), created_by TEXT DEFAULT current_user,
+  updated_at TIMESTAMPTZ DEFAULT now(), updated_by TEXT DEFAULT current_user,
+  UNIQUE (student_id, course_id)
 );
 
 CREATE TABLE schedule (
@@ -177,13 +191,14 @@ CREATE INDEX ON attendance (student_id);
 CREATE INDEX ON student (group_id);
 CREATE INDEX ON schedule (group_id, scheduled_date);
 CREATE INDEX ON schedule (lecture_id);
+CREATE INDEX ON student_course (course_id);
 
 -- вешаем триггеры аудита на обновленный список таблиц
 DO $$
 DECLARE t TEXT;
 BEGIN
   FOREACH t IN ARRAY ARRAY['university','institute','department','specialty','department_specialty','student_group',
-    'student','lecture_course','lecture','lecture_material','schedule','attendance'] LOOP
+    'student','student_course','lecture_course','lecture','lecture_material','schedule','attendance'] LOOP
     EXECUTE format('CREATE TRIGGER trg_audit BEFORE INSERT OR UPDATE ON %I
                     FOR EACH ROW EXECUTE FUNCTION set_audit()', t);
   END LOOP;

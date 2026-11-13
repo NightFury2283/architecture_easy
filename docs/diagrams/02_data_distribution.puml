@@ -1,0 +1,123 @@
+@startuml 02_data_distribution
+title Архитектура хранения: размещение данных (Data Distribution)
+
+allowmixing
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam packageStyle rectangle
+skinparam ranksep 60
+skinparam nodesep 40
+
+' ===== Мастер =====
+package "PostgreSQL — мастер, источник истины" as PG #E8F0FE {
+  rectangle "<b>Оргструктура</b>\nuniversity, institute, department,\nspecialty, department_specialty" as pg_org
+  rectangle "<b>Контингент</b>\nstudent_group, student,\nstudent_course" as pg_people
+  rectangle "<b>Учебный план</b>\nlecture_course, lecture,\nlecture_material" as pg_plan
+  rectangle "<b>Журнал</b>\nschedule,\nattendance (LIST по week_start_date,\n20 партиций + default)" as pg_journal
+}
+
+' ===== Проекции =====
+package "Redis — профили студентов" as RD #FDECEA {
+  map "student:{student_card_number}  (HASH)" as rd_student {
+    id => uuid
+    student_card_number => 23Б1000…
+    first_name, last_name, patronymic => varchar
+    email => varchar
+    enrollment_date => date
+    group_id, department_id => uuid
+  }
+  note bottom of rd_student
+    Только студенты, без кэша отчётов.
+    TTL 24 ч только у записей,
+    дочитанных из PG при промахе.
+  end note
+}
+
+package "MongoDB — база university" as MG #E6F4EA {
+  json "organization (1 документ на вуз)" as mg_org {
+    "_id": "uuid вуза",
+    "name": "РТУ МИРЭА",
+    "institutes": [{
+      "_id": "uuid", "name": "...",
+      "departments": [{
+        "_id": "uuid", "name": "...", "short_name": "...",
+        "specialties": [{"_id": "uuid", "name": "...", "code": "...", "is_primary": true}],
+        "groups": [{
+          "_id": "uuid", "name": "БСБО-01-23",
+          "students": [{"_id": "uuid", "student_card_number": "...", "full_name": "..."}]
+        }]
+      }]
+    }]
+  }
+  json "materials (индексы: lecture_id, course_id)" as mg_mat {
+    "_id": "uuid материала",
+    "lecture_id": "uuid",
+    "course_id": "uuid",
+    "content_type": "PDF",
+    "file_url": "http://cdn/...",
+    "metadata": {"pages": 12}
+  }
+}
+
+package "Neo4j — группы, расписание, лекции (посещаемость НЕ хранится)" as N4 #FFF4E0 {
+  rectangle "Department" as n_dep
+  rectangle "Specialty" as n_spec
+  rectangle "StudentGroup" as n_grp
+  rectangle "Student\n(last_name, student_card_number)" as n_st
+  rectangle "<b>Course — все курсы</b>\n(name, is_elective)" as n_course
+  rectangle "Lecture\n(title, type, department_id,\nis_special_discipline)" as n_lec
+  rectangle "Schedule\n(date)" as n_sch
+
+  n_dep --> n_spec : HAS_SPECIALTY
+  n_grp --> n_spec : STUDIES
+  n_grp --> n_dep : BELONGS_TO
+  n_st --> n_grp : MEMBER_OF
+  n_st --> n_dep : BELONGS_TO
+  n_st --> n_course : ELECTED
+  n_spec --> n_course : HAS_COURSE
+  n_course --> n_lec : HAS_LECTURE
+  n_grp --> n_sch : HAS_SCHEDULE
+  n_sch --> n_lec : FOR_LECTURE
+  note bottom of n_sch
+    У каждого узла pg_id (UNIQUE).
+    Цепочка: Student → StudentGroup →
+    Schedule → Lecture ← Course
+  end note
+}
+
+package "Elasticsearch — полнотекстовый поиск" as ES #F3E8FD {
+  map "lecture_materials" as es_mat {
+    content_text => text (russian)
+    lecture_id => keyword
+  }
+  map "courses" as es_course {
+    name => text (russian)
+    semester => integer
+    specialty_id => keyword
+  }
+  map "specialties" as es_spec {
+    name => text (russian)
+    code => keyword
+  }
+}
+
+' ===== Откуда берутся проекции (одинаковые UUID) =====
+pg_people ..> rd_student : student
+pg_org ..> mg_org : university … department,\nspecialty, group, student
+pg_plan ..> mg_mat : lecture_material
+pg_people ..> n_st : student, student_group,\nstudent_course
+pg_journal ..> n_sch : schedule
+pg_plan ..> n_lec : lecture_course, lecture
+pg_plan ..> es_mat : lecture_material.content_text
+pg_plan ..> es_course : lecture_course
+pg_org ..> es_spec : specialty
+pg_org ..> n_dep : department, specialty
+
+legend bottom
+  Сплошные стрелки — связи графа Neo4j; пунктир — распределение общего набора генератора (одинаковые UUID).
+  PostgreSQL хранит полную модель; автоматическая репликация и CDC в ЛР1 пока не используются.
+  PostgreSQL: ACID, FK, агрегаты, partition pruning журнала | Redis: профиль по ключу за O(1)
+  MongoDB: иерархия одним документом без join | Neo4j: index-free adjacency, обход без цепочек join
+  Elasticsearch: инвертированный индекс, морфология русского языка, поиск слова и фразы
+endlegend
+@enduml

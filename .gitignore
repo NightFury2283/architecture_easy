@@ -1,2 +1,6 @@
 labs/.env
 __pycache__/
+labs/secrets/
+.tools/
+.pytest_cache/
+.venv/

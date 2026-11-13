@@ -2,14 +2,60 @@ services:
   lab1-service:
     build: ./lab1
     container_name: practice01-lab1
-    env_file: .env
-    expose: ["8001"]            # наружу не публикуем: доступ только через шлюз
     restart: unless-stopped
+    environment:
+      SERVICE_PUBLIC_KEY_FILE: /run/secrets/service_public_key
+      PG_DSN: ${PG_DSN:?Запустите scripts/prepare_local.py}
+      ES_URL: ${ES_URL:?}
+      NEO4J_URI: ${NEO4J_URI:?}
+      NEO4J_USER: ${NEO4J_USER:?}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?}
+      MONGO_URI: ${MONGO_URI:?}
+      REDIS_HOST: ${REDIS_HOST:?}
+      REDIS_PORT: ${REDIS_PORT:?}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    secrets: [service_public_key]
+    expose: ["8001"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   api-gateway:
     build: ./gateway
     container_name: practice01-gateway
-    env_file: .env
-    ports: ["8000:8000"]        # Swagger: http://localhost:8000/docs
-    depends_on: [lab1-service]
     restart: unless-stopped
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Запустите scripts/prepare_local.py}
+      ANALYTICS_USER: ${ANALYTICS_USER:?}
+      ANALYTICS_PASSWORD: ${ANALYTICS_PASSWORD:?}
+      LAB1_URL: ${LAB1_URL:?}
+      SERVICE_PRIVATE_KEY_FILE: /run/secrets/service_private_key
+    secrets: [service_private_key]
+    ports: ["8000:8000"]
+    depends_on:
+      lab1-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+secrets:
+  service_private_key:
+    file: ./secrets/service_private.pem
+  service_public_key:
+    file: ./secrets/service_public.pem

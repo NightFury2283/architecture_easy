@@ -1,5 +1,7 @@
 import os
+import secrets
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import httpx
 import jwt
@@ -13,6 +15,8 @@ TOKEN_TTL = timedelta(hours=12)
 ADMIN_USER = os.environ["ANALYTICS_USER"]
 ADMIN_PASSWORD = os.environ["ANALYTICS_PASSWORD"]
 LAB1_URL = os.environ["LAB1_URL"]
+SERVICE_PRIVATE_KEY = Path(os.environ["SERVICE_PRIVATE_KEY_FILE"]).read_bytes()
+SERVICE_TOKEN_TTL = timedelta(seconds=60)
 
 app = FastAPI(title="API Gateway", version="1.0.0",
               description="Единая точка входа: JWT-аутентификация и маршрутизация к сервисам лабораторных работ")
@@ -22,45 +26,70 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    expires_in: int = int(TOKEN_TTL.total_seconds())
 
-
+#проверка токена
 def verify_jwt(token: str = Depends(oauth2_scheme)) -> dict:
     try:
-        return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        claims = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM],
+                            issuer="api-gateway", audience="api-gateway",
+                            options={"require": ["sub", "iss", "aud", "iat", "exp", "token_type"]})
+        if claims["token_type"] != "user" or claims["sub"] != ADMIN_USER:
+            raise jwt.InvalidTokenError("Неверное назначение токена")
+        return claims
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Срок действия JWT истёк")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Невалидный JWT")
 
+#прокси
+def create_service_token(audience: str) -> str:
+    """Закрытый RSA-ключ есть только у Gateway; лабам достаточно открытого."""
+    now = datetime.now(timezone.utc)
+    claims = {"sub": "api-gateway", "iss": "api-gateway", "aud": audience,
+              "iat": now, "exp": now + SERVICE_TOKEN_TTL, "token_type": "service"}
+    return jwt.encode(claims, SERVICE_PRIVATE_KEY, algorithm="RS256")
+
 
 async def forward(base_url: str, request: Request) -> Response:
-    """Проксирует GET в сервис лабораторной: тот же путь, те же параметры и токен."""
+    """Сохранить путь и query, заменить пользовательский Bearer на сервисный."""
+    service_token = create_service_token("lab1-service")
     try:
         async with httpx.AsyncClient(timeout=60) as client:
-            upstream = await client.get(f"{base_url}{request.url.path}?{request.url.query}",
-                                        headers={"Authorization": request.headers["Authorization"]})
-    except httpx.RequestError as exc:
-        raise HTTPException(status_code=503, detail=f"Сервис лабораторной недоступен: {exc}")
+            upstream = await client.get(f"{base_url}{request.url.path}",
+                                        params=request.query_params.multi_items(),
+                                        headers={"Authorization": f"Bearer {service_token}"})
+    except httpx.RequestError as exc: #если лаба не отвечает
+        raise HTTPException(status_code=503, detail="Сервис лабораторной недоступен") from exc
     return Response(content=upstream.content, status_code=upstream.status_code,
                     media_type="application/json")
 
-
+#логин
 @app.post("/api/v1/auth/login", response_model=TokenResponse, tags=["Аутентификация"],
           summary="Получение JWT")
 def login(form: OAuth2PasswordRequestForm = Depends()):
-    if form.username != ADMIN_USER or form.password != ADMIN_PASSWORD:
+    username_ok = secrets.compare_digest(form.username.encode(), ADMIN_USER.encode())
+    password_ok = secrets.compare_digest(form.password.encode(), ADMIN_PASSWORD.encode())
+    if not (username_ok and password_ok):
         raise HTTPException(status_code=401, detail="Неверное имя пользователя или пароль")
-    payload = {"sub": form.username, "exp": datetime.now(timezone.utc) + TOKEN_TTL}
+    now = datetime.now(timezone.utc)
+    payload = {"sub": form.username, "iss": "api-gateway", "aud": "api-gateway",
+               "iat": now, "exp": now + TOKEN_TTL, "token_type": "user"}
     return TokenResponse(access_token=jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM))
 
-
 @app.get("/api/v1/labs/lab1/attendance-report", tags=["Лабораторная работа №1"],
-         summary="10 студентов с минимальным процентом посещения лекций по термину",
+         summary="Студенты с минимальным процентом посещения лекций по термину",
          dependencies=[Depends(verify_jwt)])
 async def lab1_attendance_report(
         request: Request,
-        term: str = Query(..., min_length=2, description="Термин или фраза"),
-        period_start: date = Query(..., description="Начало периода, YYYY-MM-DD"),
-        period_end: date = Query(..., description="Конец периода, YYYY-MM-DD")):
+        term: str = Query(..., min_length=1, description="Слово или фраза", examples=["Базы данных"]),
+        period_start: date = Query(..., description="Начало периода, YYYY-MM-DD", examples=["2025-09-08"]),
+        period_end: date = Query(..., description="Конец периода, YYYY-MM-DD", examples=["2025-12-31"]),
+        limit: int = Query(10, ge=1, le=100, description="Сколько студентов вернуть")):
     # параметры объявлены для валидации и Swagger; в сервис уходит исходная строка запроса
     return await forward(LAB1_URL, request)
+
+
+@app.get("/healthz", include_in_schema=False)
+def healthz():
+    return {"status": "ok", "service": "api-gateway"}

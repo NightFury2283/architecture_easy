@@ -1,0 +1,213 @@
+@startuml 01_er
+title ER-модель реляционного ядра (PostgreSQL, practice_db)
+
+hide circle
+hide empty methods
+skinparam linetype ortho
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam entity {
+  BackgroundColor #FFFFFF
+  BorderColor #333333
+}
+
+' ===== Оргструктура =====
+entity university {
+  * id : uuid <<PK>>
+  --
+  * name : varchar <<UK>>
+  short_name : varchar
+  address : text
+  founded_year : int
+}
+
+entity institute {
+  * id : uuid <<PK>>
+  --
+  * university_id : uuid <<FK>>
+  * name : varchar
+  short_name : varchar
+  dean : varchar
+}
+
+entity department {
+  * id : uuid <<PK>>
+  --
+  * institute_id : uuid <<FK>>
+  * name : varchar
+  short_name : varchar
+  head : varchar
+}
+
+entity specialty {
+  * id : uuid <<PK>>
+  --
+  * name : varchar
+  * code : varchar <<UK>>
+  * degree_level : varchar
+  duration_years : int
+}
+
+entity department_specialty {
+  * id : uuid <<PK>>
+  --
+  * department_id : uuid <<FK>>
+  * specialty_id : uuid <<FK>>
+  is_primary : boolean
+  ..
+  UNIQUE (department_id, specialty_id)
+}
+
+' ===== Группы и студенты =====
+entity student_group {
+  * id : uuid <<PK>>
+  --
+  * specialty_id : uuid <<FK>>
+  * department_id : uuid <<FK>>
+  * name : varchar <<UK>>
+  * enrollment_year : int
+  curator : varchar
+}
+
+entity student {
+  * id : uuid <<PK>>
+  --
+  * group_id : uuid <<FK>>
+  * department_id : uuid <<FK>>
+  * student_card_number : varchar <<UK>>
+  * first_name : varchar
+  * last_name : varchar
+  patronymic : varchar
+  email : varchar <<UK>>
+  enrollment_date : date
+}
+
+' ===== Курсы и занятия =====
+entity lecture_course {
+  * id : uuid <<PK>>
+  --
+  * specialty_id : uuid <<FK>>
+  * name : varchar
+  * semester : int
+  total_hours : int
+  * is_elective : boolean = false
+}
+
+entity student_course {
+  * id : uuid <<PK>>
+  --
+  * student_id : uuid <<FK>>
+  * course_id : uuid <<FK>>
+  ..
+  UNIQUE (student_id, course_id)
+}
+
+entity lecture {
+  * id : uuid <<PK>>
+  --
+  * course_id : uuid <<FK>>
+  * department_id : uuid <<FK>>
+  * title : varchar
+  annotation : text
+  * lecture_type : varchar  ('Лекция' | 'Практика')
+  * order_number : int
+  * requires_equipment : boolean = false
+  * is_special_discipline : boolean = false
+}
+
+entity lecture_material {
+  * id : uuid <<PK>>
+  --
+  * lecture_id : uuid <<FK>>
+  * content_type : varchar
+  content_text : text
+  file_url : varchar
+  metadata : jsonb
+}
+
+' ===== Расписание и посещаемость =====
+entity schedule {
+  * id : uuid <<PK>>
+  --
+  * lecture_id : uuid <<FK>>
+  * group_id : uuid <<FK>>
+  * scheduled_date : date
+  * week_start_date : date
+  * start_time : time
+  * end_time : time
+  * classroom : varchar
+}
+
+entity attendance <<partitioned>> {
+  * id : uuid <<PK>>
+  * week_start_date : date <<PK>>
+  --
+  * schedule_id : uuid <<FK>>
+  * student_id : uuid <<FK>>
+  * is_present : boolean
+  marked_at : timestamp
+  ..
+  UNIQUE (schedule_id, student_id, week_start_date)
+  PARTITION BY LIST (week_start_date)
+}
+
+' ===== Связи =====
+university ||--o{ institute
+institute ||--o{ department
+department ||--o{ department_specialty
+specialty ||--o{ department_specialty
+specialty ||--o{ student_group
+department ||--o{ student_group
+student_group ||--o{ student
+department ||--o{ student
+specialty ||--o{ lecture_course
+lecture_course ||--o{ lecture
+department ||--o{ lecture
+lecture ||--o{ lecture_material
+student ||--o{ student_course
+lecture_course ||--o{ student_course
+lecture ||--o{ schedule
+student_group ||--o{ schedule
+schedule ||--o{ attendance
+student ||--o{ attendance
+
+note as audit
+  <b>Аудит во всех 13 таблицах</b>
+  created_at : timestamptz
+  created_by : text
+  updated_at : timestamptz
+  updated_by : text
+  ..
+  заполняет триггер set_audit()
+  значением current_user (роль БД:
+  app_loader при загрузке)
+end note
+
+note as parts
+  <b>attendance</b>: 20 партиций attendance_w1..w20
+  по неделям с 2025-09-08 (шаг 7 дней)
+  + attendance_default
+  ..
+  <b>Индексы</b>: schedule(lecture_id),
+  schedule(group_id, scheduled_date),
+  student(group_id), attendance(student_id),
+  student_course(course_id)
+  ..
+  <b>Роли</b>: app_loader (INSERT, SELECT,
+  UPDATE, TRUNCATE), app_lab (SELECT)
+end note
+
+note as rules
+  <b>Согласованность</b>
+  student_group.department_id = кафедра с is_primary
+  для специальности группы;
+  student.department_id = department_id его группы
+  ..
+  student_course — запись на курс
+  с is_elective = true
+  ..
+  ЛР3: lecture_type = 'Лекция',
+  is_special_discipline = true,
+  lecture.department_id = кафедра группы
+end note
+@enduml
