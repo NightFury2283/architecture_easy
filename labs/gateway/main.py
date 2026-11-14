@@ -15,6 +15,7 @@ TOKEN_TTL = timedelta(hours=12)
 ADMIN_USER = os.environ["ANALYTICS_USER"]
 ADMIN_PASSWORD = os.environ["ANALYTICS_PASSWORD"]
 LAB1_URL = os.environ["LAB1_URL"]
+LAB2_URL = os.environ["LAB2_URL"]
 SERVICE_PRIVATE_KEY = Path(os.environ["SERVICE_PRIVATE_KEY_FILE"]).read_bytes()
 SERVICE_TOKEN_TTL = timedelta(seconds=60)
 
@@ -51,9 +52,9 @@ def create_service_token(audience: str) -> str:
     return jwt.encode(claims, SERVICE_PRIVATE_KEY, algorithm="RS256")
 
 
-async def forward(base_url: str, request: Request) -> Response:
+async def forward(base_url: str, request: Request, audience: str) -> Response:
     """Сохранить путь и query, заменить пользовательский Bearer на сервисный."""
-    service_token = create_service_token("lab1-service")
+    service_token = create_service_token(audience)
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             upstream = await client.get(f"{base_url}{request.url.path}",
@@ -87,7 +88,18 @@ async def lab1_attendance_report(
         period_end: date = Query(..., description="Конец периода, YYYY-MM-DD", examples=["2025-12-31"]),
         limit: int = Query(10, ge=1, le=100, description="Сколько студентов вернуть")):
     # параметры объявлены для валидации и Swagger; в сервис уходит исходная строка запроса
-    return await forward(LAB1_URL, request)
+    return await forward(LAB1_URL, request, "lab1-service")
+
+
+@app.get("/api/v1/labs/lab2/classroom-capacity", tags=["Лабораторная работа №2"],
+         summary="Вместимость аудитории для занятий с техническими средствами",
+         dependencies=[Depends(verify_jwt)])
+async def lab2_classroom_capacity(
+        request: Request,
+        semester: int = Query(..., ge=1, le=12, description="Семестр курса", examples=[5]),
+        enrollment_year: int = Query(..., ge=1900, le=2100,
+                                     description="Год набора группы", examples=[2023])):
+    return await forward(LAB2_URL, request, "lab2-service")
 
 
 @app.get("/healthz", include_in_schema=False)

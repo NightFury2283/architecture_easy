@@ -33,6 +33,32 @@ services:
       timeout: 5s
       retries: 5
 
+  lab2-service:
+    build: ./lab2
+    container_name: practice01-lab2
+    restart: unless-stopped
+    environment:
+      SERVICE_PUBLIC_KEY_FILE: /run/secrets/service_public_key
+      PG_DSN: ${PG_DSN:?}
+      NEO4J_URI: ${NEO4J_URI:?}
+      NEO4J_USER: ${NEO4J_USER:?}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?}
+      MONGO_URI: ${MONGO_URI:?}
+    secrets: [service_public_key]
+    expose: ["8002"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   api-gateway:
     build: ./gateway
     container_name: practice01-gateway
@@ -42,11 +68,14 @@ services:
       ANALYTICS_USER: ${ANALYTICS_USER:?}
       ANALYTICS_PASSWORD: ${ANALYTICS_PASSWORD:?}
       LAB1_URL: ${LAB1_URL:?}
+      LAB2_URL: ${LAB2_URL:-http://lab2-service:8002}
       SERVICE_PRIVATE_KEY_FILE: /run/secrets/service_private_key
     secrets: [service_private_key]
     ports: ["8000:8000"]
     depends_on:
       lab1-service:
+        condition: service_healthy
+      lab2-service:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=3)"]

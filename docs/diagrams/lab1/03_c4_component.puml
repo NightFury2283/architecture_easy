@@ -1,6 +1,6 @@
 @startuml 03_c4_component
 !include <C4/C4_Component>
-title C4 — компоненты Gateway, ЛР1 и генератора
+title C4 — компоненты Gateway, ЛР1–2 и генератора
 LAYOUT_TOP_DOWN()
 skinparam dpi 150
 skinparam nodesep 45
@@ -22,8 +22,9 @@ System_Boundary(platform, "Система учебной аналитики") {
     Component(dataset, "Генерация набора", "generate.py / dataset.build_dataset", "seed 42; 2000 студентов; расписание и attendance\nBOOLEAN специальной дисциплины + кафедра")
     Component(loaders, "Загрузчики пяти хранилищ", "loaders.py", "Один исходный набор; согласованные UUID\nПерезапись данных только при ручном запуске")
   }
-  Container_Boundary(l2, "ЛР2 — отдельный сервис, план") {
-    Component(capacity, "API и расчёт вместимости", "Будущая реализация", "Курсы/лекции и слушатели\nPostgreSQL, Neo4j, MongoDB", $tags="planned")
+  Container_Boundary(l2, "ЛР2 — labs/lab2") {
+    Component(capacity, "Capacity API и расчёт", "main.classroom_capacity / summarize_audience", "RS256; semester, enrollment_year\nУникальные слушатели и максимум мест")
+    Component(cap_stores, "Адаптеры хранилищ ЛР2", "storage.py", "PostgreSQL: курсы, BOOLEAN, год набора\nNeo4j: слушатели; MongoDB: организация")
   }
   Container_Boundary(l3, "ЛР3 — отдельный сервис, план") {
     Component(hours, "API и расчёт часов группы", "Будущая реализация", "Спецдисциплины; план и посещения × 2\nPostgreSQL, Neo4j, Redis, MongoDB", $tags="planned")
@@ -37,7 +38,7 @@ System_Boundary(platform, "Система учебной аналитики") {
 Rel(user, auth, "Логин / отчёт / user JWT", "HTTP")
 Rel_R(auth, router, "Проверенный запрос")
 Rel(router, api, "Параметры + service JWT", "HTTP, RS256")
-Rel(router, capacity, "Запрос + service JWT", "HTTP", $tags="future")
+Rel(router, capacity, "Запрос + service JWT", "HTTP, RS256")
 Rel(router, hours, "Запрос + service JWT", "HTTP", $tags="future")
 Rel(api, report, "Проверенные параметры")
 Rel(report, adapters, "Шаги выборки")
@@ -47,6 +48,10 @@ Rel(adapters, pg, "2, 5. Группы, курсы, посещения; пром�
 Rel(adapters, neo, "4. Занятия и студенты")
 Rel(adapters, redis, "6. Карточки")
 Rel(adapters, mongo, "3. Вуз и институт")
+Rel(capacity, cap_stores, "Выборка и обогащение")
+Rel(cap_stores, pg, "Кандидаты и кафедра занятия")
+Rel(cap_stores, neo, "Расписание, состав, ELECTED")
+Rel(cap_stores, mongo, "Институт и вуз")
 Rel(loaders, es, "Индекс")
 Rel(loaders, pg, "Исходные записи")
 Rel(loaders, neo, "Граф")

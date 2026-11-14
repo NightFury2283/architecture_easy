@@ -1,6 +1,6 @@
 # Проектирование архитектуры ПО
 
-Проект учебной аналитики для практических работ и лабораторных Воловича. Реализована ЛР1: десять студентов с минимальным процентом посещения лекций, содержащих слово или фразу, за выбранный период. ЛР2 и ЛР3 показаны в общей архитектуре как планируемые сервисы.
+Проект учебной аналитики для практических работ и лабораторных Воловича. Реализованы ЛР1 (минимальная посещаемость лекций по термину) и ЛР2 (слушатели и вместимость для занятий с оборудованием). ЛР3 показана в общей архитектуре как планируемый сервис.
 
 ## С чего начать
 
@@ -9,6 +9,8 @@
 - [Подробный разбор кода и JWT для защиты](docs/lab1_defense.md).
 - [Фактический журнал интеграционных проверок](docs/lab1_test_log.md).
 - [Результаты проверок в JSON](docs/lab1_test_results.json).
+- [ЛР2: отчёт, код и объяснения для защиты](docs/lab2_report.md).
+- [ЛР2: фактические проверки HTTP, JWT и независимым SQL](docs/lab2_test_log.md).
 
 ## Запуск
 
@@ -23,7 +25,7 @@ python -m venv .venv
 `prepare_local.py` сохраняет существующие значения `labs/.env`; если файла нет, создаёт его по шаблону и заменяет заглушки секретов случайными значениями. Закрытый RSA-ключ создаётся один раз, открытый восстанавливается из него. Секреты и ключи исключены из Git.
 
 ```powershell
-docker compose up -d --build --wait postgres redis mongodb neo4j elasticsearch lab1-service api-gateway
+docker compose up -d --build --wait postgres redis mongodb neo4j elasticsearch lab1-service lab2-service api-gateway
 ```
 
 Swagger: [http://localhost:8000/docs](http://localhost:8000/docs). В `Authorize` вводятся `ANALYTICS_USER` и `ANALYTICS_PASSWORD` из `labs/.env`; `client_id` и `client_secret` оставляются пустыми.
@@ -52,6 +54,7 @@ Get-Content -Raw postgresql/migrations/001_special_discipline.sql | docker compo
 
 ```powershell
 python tests/run_checks.py
+python tests/verify_lab2.py
 ./scripts/render_diagrams.ps1 -JavaPath 'C:/Program Files/Java/jdk-21/bin/java.exe'
 ```
 
