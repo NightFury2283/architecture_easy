@@ -32,18 +32,18 @@ User -up-> Gateway : логин, пароль; параметры;\nпользо
 Gateway -down-> User : пользовательский JWT;\nJSON-отчёт / ошибка
 Gateway -left-> Reports : номер ЛР, параметры;\nотдельный service JWT
 Reports -right-> Gateway : JSON-отчёт / ошибка
-Reports -up-> Neo : ЛР1: группы, lecture_id, период;\nЛР2: группы и занятия с оборудованием;\nЛР3: фильтры и ID (план)
+Reports -up-> Neo : ЛР1: группы, lecture_id, период;\nЛР2: группы и занятия с оборудованием;\nЛР3: группа, спецлекции, период
 Neo -down-> Reports : schedule_id, lecture_id;\nстуденты групп с учётом ELECTED
 Reports -left-> ES : ЛР1: слово или фраза
 ES -right-> Reports : lecture_id материалов с термином
-Reports -down-> PG : ЛР1: lecture_id, schedule_id, недели;\nЛР2: семестр, год набора, оборудование;\nЛР3: фильтры (план)
+Reports -down-> PG : ЛР1: lecture_id, schedule_id, недели;\nЛР2: семестр, год набора, оборудование;\nЛР3: группа, кафедра, флаг; schedule_id, недели
 PG -up-> Reports : группы, курсы; посещения;\nкарточки при промахах Redis
-Reports -up-> Redis : номера зачёток;\nвосстановленная карточка + TTL;\nЛР3: карточки (план)
+Reports -up-> Redis : ЛР1 и ЛР3: номера зачёток;\nвосстановленная карточка + TTL
 Redis -down-> Reports : карточки студентов
 Reports -down-> Mongo : department_id
 Mongo -up-> Reports : кафедра → институт → вуз
 note bottom of Reports
-  Реализованы ЛР1 и ЛР2. ЛР3 пока показана как целевое развитие.
+  Реализованы ЛР1–ЛР3; хранилища выбираются по задаче.
   Запись в Redis при восстановлении: карточка + TTL 24 часа.
   Генератор показан отдельно в C4: DFD описывает запросы отчётов.
   Посещения — только PostgreSQL; в Neo4j — учебные связи.

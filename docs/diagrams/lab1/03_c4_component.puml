@@ -1,12 +1,10 @@
 @startuml 03_c4_component
 !include <C4/C4_Component>
-title C4 — компоненты Gateway, ЛР1–2 и генератора
+title C4 — компоненты Gateway, ЛР1–3 и генератора
 LAYOUT_TOP_DOWN()
 skinparam dpi 150
 skinparam nodesep 45
 skinparam ranksep 55
-AddElementTag("planned", $bgColor="#EDF0F4", $fontColor="#596273", $borderColor="#9CA3AF", $legendText="Планируется")
-AddRelTag("future", $textColor="#778394", $lineColor="#A3ADBA", $lineStyle=DashedLine(), $legendText="Планируемый поток")
 Person(user, "Пользователь", "Swagger / curl")
 System_Boundary(platform, "Система учебной аналитики") {
   Container_Boundary(gw, "API Gateway — labs/gateway") {
@@ -26,8 +24,9 @@ System_Boundary(platform, "Система учебной аналитики") {
     Component(capacity, "Capacity API и расчёт", "main.classroom_capacity / summarize_audience", "RS256; semester, enrollment_year\nУникальные слушатели и максимум мест")
     Component(cap_stores, "Адаптеры хранилищ ЛР2", "storage.py", "PostgreSQL: курсы, BOOLEAN, год набора\nNeo4j: слушатели; MongoDB: организация")
   }
-  Container_Boundary(l3, "ЛР3 — отдельный сервис, план") {
-    Component(hours, "API и расчёт часов группы", "Будущая реализация", "Спецдисциплины; план и посещения × 2\nPostgreSQL, Neo4j, Redis, MongoDB", $tags="planned")
+  Container_Boundary(l3, "ЛР3 — labs/lab3") {
+    Component(hours, "Hours API и расчёт", "main.group_hours_report / build_student_hours", "RS256; группа, необязательные даты\nВсе студенты; план/посещения × 2; нули")
+    Component(hours_stores, "Адаптеры хранилищ ЛР3", "storage.py", "PG: спецлекции кафедры, attendance\nNeo4j: состав/ELECTED и расписание отдельно\nRedis: профили; MongoDB: организация")
   }
   ContainerDb(es, "Elasticsearch", "Материалы: текст → lecture_id")
   ContainerDb(pg, "PostgreSQL", "Исходные данные, attendance, партиции")
@@ -39,7 +38,7 @@ Rel(user, auth, "Логин / отчёт / user JWT", "HTTP")
 Rel_R(auth, router, "Проверенный запрос")
 Rel(router, api, "Параметры + service JWT", "HTTP, RS256")
 Rel(router, capacity, "Запрос + service JWT", "HTTP, RS256")
-Rel(router, hours, "Запрос + service JWT", "HTTP", $tags="future")
+Rel(router, hours, "Запрос + service JWT", "HTTP, RS256")
 Rel(api, report, "Проверенные параметры")
 Rel(report, adapters, "Шаги выборки")
 Rel(dataset, loaders, "Набор в памяти")
@@ -52,6 +51,11 @@ Rel(capacity, cap_stores, "Выборка и обогащение")
 Rel(cap_stores, pg, "Кандидаты и кафедра занятия")
 Rel(cap_stores, neo, "Расписание, состав, ELECTED")
 Rel(cap_stores, mongo, "Институт и вуз")
+Rel(hours, hours_stores, "План, посещения, полные карточки")
+Rel(hours_stores, pg, "Группа, спецлекции, посещения; промахи")
+Rel(hours_stores, neo, "Состав / ELECTED; расписание за период")
+Rel(hours_stores, redis, "Карточки; восстановление с TTL")
+Rel(hours_stores, mongo, "Институт и вуз")
 Rel(loaders, es, "Индекс")
 Rel(loaders, pg, "Исходные записи")
 Rel(loaders, neo, "Граф")

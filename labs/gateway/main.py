@@ -16,6 +16,7 @@ ADMIN_USER = os.environ["ANALYTICS_USER"]
 ADMIN_PASSWORD = os.environ["ANALYTICS_PASSWORD"]
 LAB1_URL = os.environ["LAB1_URL"]
 LAB2_URL = os.environ["LAB2_URL"]
+LAB3_URL = os.environ["LAB3_URL"]
 SERVICE_PRIVATE_KEY = Path(os.environ["SERVICE_PRIVATE_KEY_FILE"]).read_bytes()
 SERVICE_TOKEN_TTL = timedelta(seconds=60)
 
@@ -100,6 +101,17 @@ async def lab2_classroom_capacity(
         enrollment_year: int = Query(..., ge=1900, le=2100,
                                      description="Год набора группы", examples=[2023])):
     return await forward(LAB2_URL, request, "lab2-service")
+
+
+@app.get("/api/v1/labs/lab3/group-hours-report", tags=["Лабораторная работа №3"],
+         summary="Плановые и посещённые часы специальных дисциплин по группе",
+         dependencies=[Depends(verify_jwt)])
+async def lab3_group_hours_report(
+        request: Request,
+        group_name: str = Query(..., min_length=1, description="Точное название группы", examples=["БСБО-01-23"]),
+        period_start: date | None = Query(None, description="Нижняя граница периода, включительно"),
+        period_end: date | None = Query(None, description="Верхняя граница периода, включительно")):
+    return await forward(LAB3_URL, request, "lab3-service")
 
 
 @app.get("/healthz", include_in_schema=False)

@@ -1,5 +1,5 @@
 {
-  "generated_at_moscow": "2026-11-14T00:51:17+03:00",
+  "generated_at_moscow": "2026-11-14T08:11:16+03:00",
   "authentication": [
     {
       "name": "login",
@@ -191,16 +191,16 @@
     "sub": "admin",
     "iss": "api-gateway",
     "aud": "api-gateway",
-    "iat": 1794606574,
-    "exp": 1794649774,
+    "iat": 1794633015,
+    "exp": 1794676215,
     "token_type": "user"
   },
   "service_claims_example": {
     "sub": "api-gateway",
     "iss": "api-gateway",
     "aud": "lab1-service",
-    "iat": 1794606575,
-    "exp": 1794606635,
+    "iat": 1794633015,
+    "exp": 1794633075,
     "token_type": "service"
   },
   "storage": {
@@ -773,18 +773,7 @@
       "result": "PASS"
     }
   ],
-  "availability": [
-    {
-      "service": "redis",
-      "unavailable_status": 503,
-      "recovered_status": 200
-    },
-    {
-      "service": "lab1-service",
-      "unavailable_status": 503,
-      "recovered_status": 200
-    }
-  ],
+  "availability": [],
   "example_report": {
     "term": "Базы данных",
     "period_start": "2025-09-08",
