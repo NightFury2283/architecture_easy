@@ -9,8 +9,6 @@ from elasticsearch import ApiError, Elasticsearch, TransportError
 from neo4j import GraphDatabase
 from neo4j.exceptions import DriverError, Neo4jError
 from psycopg2.extras import RealDictCursor
-from pymongo import MongoClient
-from pymongo.errors import PyMongoError
 from redis.exceptions import RedisError
 
 import config
@@ -20,25 +18,29 @@ class InconsistentDataError(Exception):
 
 
 STORE_ERRORS = (InconsistentDataError, ApiError, TransportError, Neo4jError, DriverError,
-                PyMongoError, RedisError, psycopg2.Error)
+                RedisError, psycopg2.Error)
 
 # клиенты создаются один раз и подключаются лениво, при первом запросе
 _es = Elasticsearch(config.ES_URL, request_timeout=10)
 _neo4j = GraphDatabase.driver(config.NEO4J_URI, auth=(config.NEO4J_USER, config.NEO4J_PASSWORD))
-_mongo = MongoClient(config.MONGO_URI, serverSelectionTimeoutMS=3000)
 _redis = redis.Redis(host=config.REDIS_HOST, port=config.REDIS_PORT, password=config.REDIS_PASSWORD,
                      decode_responses=True, socket_timeout=3)
 
 GROUPS_SQL = """
-SELECT DISTINCT g.id::text AS group_id, g.name AS group_name,
+SELECT g.id::text AS group_id, g.name AS group_name,
        sp.name AS specialty_name, sp.code AS specialty_code, sp.degree_level,
        d.id::text AS department_id, d.name AS department_name
-FROM lecture l
-JOIN lecture_course c ON c.id = l.course_id
-JOIN student_group g ON g.specialty_id = c.specialty_id
+FROM student_group g
 JOIN specialty sp ON sp.id = g.specialty_id
 JOIN department d ON d.id = g.department_id
-WHERE l.id = ANY(%(lecture_ids)s::uuid[]) AND l.lecture_type = %(lecture_type)s
+WHERE EXISTS (
+    SELECT 1
+    FROM lecture l
+    JOIN lecture_course c ON c.id = l.course_id
+    WHERE c.specialty_id = g.specialty_id
+      AND l.id = ANY(%(lecture_ids)s::uuid[])
+      AND l.lecture_type = %(lecture_type)s
+)
 """
 
 COURSES_SQL = """
@@ -100,20 +102,6 @@ def find_groups(lecture_ids: list[str]) -> list[dict]:
 def find_courses(lecture_ids: list[str]) -> list[dict]:
     """PostgreSQL: курсы и число лекций в них, содержащих термин."""
     return _pg_query(COURSES_SQL, {"lecture_ids": lecture_ids, "lecture_type": config.LECTURE_TYPE})
-
-
-def find_hierarchy(department_ids: set[str]) -> dict[str, dict]:
-    """MongoDB: кафедра -> институт и университет (без вложенных групп и студентов)."""
-    projection = {"name": 1, "institutes.name": 1,
-                  "institutes.departments._id": 1, "institutes.departments.name": 1}
-    universities = _mongo["university"]["organization"].find(
-        {"institutes.departments._id": {"$in": list(department_ids)}}, projection)
-    return {dep["_id"]: {"institute": inst["name"], "university": univ["name"]}
-            for univ in universities
-            for inst in univ["institutes"]
-            for dep in inst["departments"]
-            if dep["_id"] in department_ids}
-
 
 def find_group_schedules(group_ids: list[str], lecture_ids: list[str],
                          start: date, end: date) -> list[dict]:

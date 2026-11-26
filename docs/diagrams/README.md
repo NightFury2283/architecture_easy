@@ -12,7 +12,7 @@
 
 ## 2 Контейнеры C4
 
-Gateway, Lab1, Lab2, Lab3 и генератор — отдельные приложения в Docker; пять баз — отдельные хранилища. Пользовательский токен проверяется шлюзом, сервисный RS256-токен — лабораторной. Lab1 использует пять хранилищ; Lab2 — PostgreSQL, Neo4j и MongoDB; Lab3 — PostgreSQL, Neo4j, Redis и MongoDB.
+Gateway, Lab1, Lab2, Lab3 и генератор — отдельные приложения в Docker; пять баз — отдельные хранилища. Пользовательский токен проверяется шлюзом, сервисный RS256-токен — лабораторной. Lab1 использует Elasticsearch, PostgreSQL, Neo4j и Redis; Lab2 — PostgreSQL, Neo4j и MongoDB; Lab3 — PostgreSQL, Neo4j, Redis и MongoDB.
 
 ![Контейнеры C4](lab1/02_c4_container.png)
 

@@ -33,8 +33,6 @@ class StudentReport(BaseModel):
     specialty_code: str
     degree_level: str
     department_name: str
-    institute_name: Optional[str] = None
-    university_name: Optional[str] = None
     planned_lectures: int
     attended_lectures: int
     attendance_percent: float

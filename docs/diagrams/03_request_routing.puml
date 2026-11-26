@@ -12,7 +12,6 @@ box "Docker-сеть practice-network" #F7F7F7
   participant "Lab1-service\n:8001 (expose only)" as lab
   database "Elasticsearch" as es
   database "PostgreSQL\n(app_lab, SELECT)" as pg
-  database "MongoDB" as mg
   database "Neo4j" as n4
   database "Redis" as rd
 end box
@@ -43,11 +42,9 @@ lab -> lab : verify_service_token: открытый RSA-ключ\nRS256; обя�
 lab -> es : match_phrase lecture_materials.content_text = term
 es --> lab : lecture_id[] (до 10 000)
 
-lab -> pg : lecture → lecture_course → student_group\n→ specialty, department (lecture_type = 'Лекция')
+lab -> pg : student_group JOIN specialty, department\nEXISTS: lecture JOIN lecture_course\nспециальность курса = специальность группы; тип = 'Лекция'
 pg --> lab : группы-кандидаты + специальность, кафедра\n(курсы периода считаются после Neo4j)
 
-lab -> mg : organization.find(departments._id IN …)\nprojection: только названия
-mg --> lab : кафедра → институт, университет
 
 lab -> n4 : StudentGroup → Schedule → Lecture ← Course\nфильтр: группы, lecture_id, тип, Schedule.date в периоде;\nStudent -[:MEMBER_OF]-> группа\n(курс по выбору — только при Student -[:ELECTED]-> Course)
 n4 --> lab : по группе и курсу: schedule_id[], lecture_id[],\nстуденты {id, card}

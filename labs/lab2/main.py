@@ -52,7 +52,7 @@ def summarize_audience(blocks: list[dict]) -> dict[str, dict]:
         row["schedule_ids"].update(block["schedule_ids"])
     return lectures
 
-
+# 1. Сюда прилетает запрос от Gateway
 @app.get("/api/v1/labs/lab2/classroom-capacity", response_model=ReportResponse,
          dependencies=[Depends(verify_service_token)],
          summary="Вместимость аудиторий для занятий с техническими средствами")

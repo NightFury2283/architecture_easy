@@ -52,10 +52,12 @@ def create_service_token(audience: str) -> str:
               "iat": now, "exp": now + SERVICE_TOKEN_TTL, "token_type": "service"}
     return jwt.encode(claims, SERVICE_PRIVATE_KEY, algorithm="RS256")
 
-
+#3 выдача сервисного токена
 async def forward(base_url: str, request: Request, audience: str) -> Response:
     """Сохранить путь и query, заменить пользовательский Bearer на сервисный."""
     service_token = create_service_token(audience)
+    #пробуем перенаправить запрос в лабу (с новым токеном)
+    #запрос в labs/lab1/main.py
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             upstream = await client.get(f"{base_url}{request.url.path}",
@@ -66,19 +68,23 @@ async def forward(base_url: str, request: Request, audience: str) -> Response:
     return Response(content=upstream.content, status_code=upstream.status_code,
                     media_type="application/json")
 
-#логин
+#1точка входа. логин
 @app.post("/api/v1/auth/login", response_model=TokenResponse, tags=["Аутентификация"],
           summary="Получение JWT")
 def login(form: OAuth2PasswordRequestForm = Depends()):
+    """Сравнивает переданные значениея из формы"""
     username_ok = secrets.compare_digest(form.username.encode(), ADMIN_USER.encode())
     password_ok = secrets.compare_digest(form.password.encode(), ADMIN_PASSWORD.encode())
     if not (username_ok and password_ok):
         raise HTTPException(status_code=401, detail="Неверное имя пользователя или пароль")
     now = datetime.now(timezone.utc)
+    #собираем payload
     payload = {"sub": form.username, "iss": "api-gateway", "aud": "api-gateway",
                "iat": now, "exp": now + TOKEN_TTL, "token_type": "user"}
+    #получаем токен пользователя. о нём знает бразуер и gateway
     return TokenResponse(access_token=jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM))
 
+#2 запрос от пользователя по лабе 1
 @app.get("/api/v1/labs/lab1/attendance-report", tags=["Лабораторная работа №1"],
          summary="Студенты с минимальным процентом посещения лекций по термину",
          dependencies=[Depends(verify_jwt)])
@@ -89,6 +95,7 @@ async def lab1_attendance_report(
         period_end: date = Query(..., description="Конец периода, YYYY-MM-DD", examples=["2025-12-31"]),
         limit: int = Query(10, ge=1, le=100, description="Сколько студентов вернуть")):
     # параметры объявлены для валидации и Swagger; в сервис уходит исходная строка запроса
+    #если всё ок, пропускаем запрос к функции
     return await forward(LAB1_URL, request, "lab1-service")
 
 

@@ -1,9 +1,22 @@
 # Лабораторная работа 1 — фактический журнал проверки
 
-Прогон: 2026-11-14T08:11:16+03:00. Датасет seed 42, 40 групп × 50 = 2000 студентов.
+Прогон: 2026-11-14T15:16:56+03:00. Датасет seed 42, 40 групп × 50 = 2000 студентов.
 
 Проверки выполняются против запущенных контейнеров. Моки хранилищ не используются; SQL-эталон обходит реляционную модель без Neo4j и Redis.
 Входные lecture_id для эталона получены из реального простого поиска ES; отдельно приведены тексты найденных материалов.
+
+## Упрощение GROUPS_SQL
+
+- Запрос начинается с `student_group`; два JOIN добавляют специальность и кафедру.
+- EXISTS проверяет наличие подходящей лекции в курсах специальности группы; внутри него один JOIN лекции с курсом. Всего три JOIN вместо шести.
+- DISTINCT удалён: EXISTS проверяет наличие совпадения и не размножает строки групп.
+- Из ответа намеренно исключены только `institute_name` и `university_name`. Остальные данные студента, группа, специальность, кафедра и показатели сохранены.
+- Сравнены 30 отчётов до/после: оставшиеся поля, студенты, их порядок, план, посещения и проценты совпали — PASS.
+- Полные контрольные отчёты ЛР2 и ЛР3 до/после совпали — PASS.
+- ЛР1: 37 HTTP/JWT-проверок, 30 независимых SQL-сравнений, 3 сценария Redis — PASS. Сервисы для проверки отказов не останавливались.
+- Все 11 пар PNG/SVG пересобраны и проверены; схема запроса обновлена и просмотрена. Код и настройки ЛР2–3 не изменялись.
+
+Проверки выполнены временными файлами в `.tools/mongo_removal`, удалённые пользователем тесты и JSON не восстанавливались. Генератор и миграции не запускались.
 
 ## Счётчики хранилищ и признак ЛР3
 
@@ -22,12 +35,6 @@
     "can_update": false
   },
   "redis_students": 2000,
-  "mongo": {
-    "organizations": 1,
-    "groups": 40,
-    "students": 2000,
-    "materials": 48
-  },
   "neo4j": {
     "Student": 2000,
     "Course": 4,
@@ -135,13 +142,13 @@
   {
     "name": "partial",
     "status": 200,
-    "ttl": 86398,
+    "ttl": 86396,
     "result": "PASS"
   },
   {
     "name": "missing",
     "status": 200,
-    "ttl": 86398,
+    "ttl": 86399,
     "result": "PASS"
   },
   {
@@ -302,8 +309,6 @@
     "specialty_code": "09.03.02",
     "degree_level": "Бакалавриат",
     "department_name": "Кафедра КБ-3 «Разработка программных решений»",
-    "institute_name": "Институт кибербезопасности и цифровых технологий",
-    "university_name": "РТУ МИРЭА",
     "planned_lectures": 8,
     "attended_lectures": 0,
     "attendance_percent": 0.0
@@ -403,8 +408,6 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
       "specialty_code": "09.03.02",
       "degree_level": "Бакалавриат",
       "department_name": "Кафедра КБ-3 «Разработка программных решений»",
-      "institute_name": "Институт кибербезопасности и цифровых технологий",
-      "university_name": "РТУ МИРЭА",
       "planned_lectures": 8,
       "attended_lectures": 0,
       "attendance_percent": 0.0
@@ -422,8 +425,6 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
       "specialty_code": "09.03.02",
       "degree_level": "Бакалавриат",
       "department_name": "Кафедра КБ-3 «Разработка программных решений»",
-      "institute_name": "Институт кибербезопасности и цифровых технологий",
-      "university_name": "РТУ МИРЭА",
       "planned_lectures": 8,
       "attended_lectures": 0,
       "attendance_percent": 0.0
@@ -441,8 +442,6 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
       "specialty_code": "09.03.02",
       "degree_level": "Бакалавриат",
       "department_name": "Кафедра КБ-3 «Разработка программных решений»",
-      "institute_name": "Институт кибербезопасности и цифровых технологий",
-      "university_name": "РТУ МИРЭА",
       "planned_lectures": 8,
       "attended_lectures": 0,
       "attendance_percent": 0.0
@@ -460,8 +459,6 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
       "specialty_code": "09.03.02",
       "degree_level": "Бакалавриат",
       "department_name": "Кафедра КБ-3 «Разработка программных решений»",
-      "institute_name": "Институт кибербезопасности и цифровых технологий",
-      "university_name": "РТУ МИРЭА",
       "planned_lectures": 8,
       "attended_lectures": 0,
       "attendance_percent": 0.0
@@ -479,8 +476,6 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
       "specialty_code": "09.03.02",
       "degree_level": "Бакалавриат",
       "department_name": "Кафедра КБ-3 «Разработка программных решений»",
-      "institute_name": "Институт кибербезопасности и цифровых технологий",
-      "university_name": "РТУ МИРЭА",
       "planned_lectures": 8,
       "attended_lectures": 0,
       "attendance_percent": 0.0
@@ -498,8 +493,6 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
       "specialty_code": "09.03.02",
       "degree_level": "Бакалавриат",
       "department_name": "Кафедра КБ-3 «Разработка программных решений»",
-      "institute_name": "Институт кибербезопасности и цифровых технологий",
-      "university_name": "РТУ МИРЭА",
       "planned_lectures": 8,
       "attended_lectures": 0,
       "attendance_percent": 0.0
@@ -517,8 +510,6 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
       "specialty_code": "09.03.02",
       "degree_level": "Бакалавриат",
       "department_name": "Кафедра КБ-3 «Разработка программных решений»",
-      "institute_name": "Институт кибербезопасности и цифровых технологий",
-      "university_name": "РТУ МИРЭА",
       "planned_lectures": 8,
       "attended_lectures": 0,
       "attendance_percent": 0.0
@@ -536,8 +527,6 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
       "specialty_code": "09.03.02",
       "degree_level": "Бакалавриат",
       "department_name": "Кафедра КБ-3 «Разработка программных решений»",
-      "institute_name": "Институт кибербезопасности и цифровых технологий",
-      "university_name": "РТУ МИРЭА",
       "planned_lectures": 8,
       "attended_lectures": 0,
       "attendance_percent": 0.0
@@ -555,8 +544,6 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
       "specialty_code": "09.03.02",
       "degree_level": "Бакалавриат",
       "department_name": "Кафедра КБ-3 «Разработка программных решений»",
-      "institute_name": "Институт кибербезопасности и цифровых технологий",
-      "university_name": "РТУ МИРЭА",
       "planned_lectures": 8,
       "attended_lectures": 0,
       "attendance_percent": 0.0
@@ -574,8 +561,6 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
       "specialty_code": "09.03.02",
       "degree_level": "Бакалавриат",
       "department_name": "Кафедра КБ-3 «Разработка программных решений»",
-      "institute_name": "Институт кибербезопасности и цифровых технологий",
-      "university_name": "РТУ МИРЭА",
       "planned_lectures": 8,
       "attended_lectures": 0,
       "attendance_percent": 0.0
@@ -589,13 +574,8 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
     },
     {
       "store": "PostgreSQL",
-      "action": "lecture -> lecture_course -> student_group -> specialty, department",
+      "action": "группы со специальностью и кафедрой; EXISTS подходящей лекции в курсах специальности",
       "result": "групп-кандидатов: 40; только lecture_type = Лекция"
-    },
-    {
-      "store": "MongoDB",
-      "action": "organization: кафедра -> институт -> университет",
-      "result": "кафедр найдено: 1"
     },
     {
       "store": "Neo4j",
@@ -623,6 +603,7 @@ term=Базы данных, period_start=2025-09-08, period_end=2025-12-31, limi
 - secrets isolation: PASS
 - Lab1 SELECT role: PASS
 - Lab3 tags match PG/Neo4j: PASS
+- Lab1 has no MongoDB client/env/driver: PASS
 - Отсутствующая карточка PostgreSQL: PASS: controlled InconsistentDataError
 
 Секреты, закрытые ключи и готовые Bearer JWT в журнал не выводятся.

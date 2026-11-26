@@ -10,7 +10,6 @@ services:
       NEO4J_URI: ${NEO4J_URI:?}
       NEO4J_USER: ${NEO4J_USER:?}
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:?}
-      MONGO_URI: ${MONGO_URI:?}
       REDIS_HOST: ${REDIS_HOST:?}
       REDIS_PORT: ${REDIS_PORT:?}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?}
@@ -20,8 +19,6 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_healthy
-      mongodb:
         condition: service_healthy
       neo4j:
         condition: service_healthy

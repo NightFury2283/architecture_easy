@@ -56,8 +56,8 @@ def rank_students(blocks: list[dict], attended: dict[str, int]) -> list[dict]:
         Fraction(r["attended"], r["planned"]), -r["planned"], r["student_id"]))
 
 # сборка всех полученных данных для ответа пользователю
-def build_student(row: dict, group: dict, org: dict, profile: dict) -> StudentReport:
-    """Строка отчёта: профиль (по студаку) (Redis), группа и кафедра (PG), вуз (Mongo), посещаемость (PG)."""
+def build_student(row: dict, group: dict, profile: dict) -> StudentReport:
+    """Строка отчёта: профиль (Redis), группа/специальность/кафедра и посещаемость (PG)."""
     return StudentReport(
         student_id=row["student_id"], student_card_number=row["card"],
         last_name=profile["last_name"], first_name=profile["first_name"],
@@ -66,11 +66,10 @@ def build_student(row: dict, group: dict, org: dict, profile: dict) -> StudentRe
         group_name=group["group_name"], specialty_name=group["specialty_name"],
         specialty_code=group["specialty_code"], degree_level=group["degree_level"],
         department_name=group["department_name"],
-        institute_name=org.get("institute"), university_name=org.get("university"),
         planned_lectures=row["planned"], attended_lectures=row["attended"],
         attendance_percent=row["percent"])
 
-
+#1 сюда прилетает запрос от gateway
 @app.get("/api/v1/labs/lab1/attendance-report", response_model=ReportResponse,
          dependencies=[Depends(verify_service_token)],
          summary="Студенты с минимальным процентом посещения лекций по термину")
@@ -109,18 +108,23 @@ def attendance_report(
         #по найденным ids ищем курсы и в них группы
 
         # Справочник group_id -> группа, специальность и кафедра.
+        #по найденным UUID Postgres опреляет курсы и группы соотв. специальностей
         groups = {g["group_id"]: g for g in storage.find_groups(lecture_ids)}
-        note("PostgreSQL", "lecture -> lecture_course -> student_group -> specialty, department",
+        note("PostgreSQL", "группы со специальностью и кафедрой; EXISTS подходящей лекции в курсах специальности",
              f"групп-кандидатов: {len(groups)}; только lecture_type = Лекция")
         if not groups:
             return report()
 
-        # по кафедре в MongoDB ищем институты и университеты (вытаскиваем только нужные поля)
-        hierarchy = storage.find_hierarchy({g["department_id"] for g in groups.values()})
-        note("MongoDB", "organization: кафедра -> институт -> университет",
-             f"кафедр найдено: {len(hierarchy)}")
-
         # получаем группы из Neo4j
+        #определить реальные занятия за период и их слушателей
+        #Один блок соответствует сочетанию группы и курса.
+        #делаем запрос в постгрес полсе неофордж. просто студентов можно получить оттуда или 
+        #или сразу из neo4j инфу о студенте и когда он должен посетить эту лекцию.
+        #потом фильтруем в аттенденсе через постгрес
+        #не должно пересекаться потому что
+        #в конце редис
+
+        #неофордж потом постгре по второй
         blocks = storage.find_group_schedules(list(groups), lecture_ids, period_start, period_end)
         schedule_ids = sorted({sid for b in blocks for sid in b["schedule_ids"]})
         period_lecture_ids = sorted({lid for b in blocks for lid in b["lecture_ids"]})
@@ -132,6 +136,7 @@ def attendance_report(
 
         #посещённые занятия
         courses = [CourseMatch(**c) for c in storage.find_courses(period_lecture_ids)]
+        #фактические посещения
         attended = storage.count_attended(schedule_ids, period_start, period_end)
 
         #считаем топ студентов по посещениям
@@ -147,16 +152,14 @@ def attendance_report(
              f"попаданий: {len(top) - misses}, промахов (дочитано из PG): {misses}")
         for row in top:
             profile = profiles[row["card"]]
-            if (profile["id"] != row["student_id"] or profile["group_id"] != row["group_id"] or
-                    groups[row["group_id"]]["department_id"] not in hierarchy):
-                raise storage.InconsistentDataError("Проекции студента или кафедры не согласованы")
+            if (profile["id"] != row["student_id"] or profile["group_id"] != row["group_id"]):
+                raise storage.InconsistentDataError("Проекции студента или группы не согласованы")
     except storage.STORE_ERRORS as exc:
         log.exception("Ошибка хранилища")
         raise HTTPException(503, "Хранилище недоступно или данные не согласованы") from exc
 
     # собираем информацию
     students = [build_student(row, groups[row["group_id"]],
-                              hierarchy.get(groups[row["group_id"]]["department_id"], {}),
                               profiles[row["card"]])
                 for row in top]
     return report(courses, students)

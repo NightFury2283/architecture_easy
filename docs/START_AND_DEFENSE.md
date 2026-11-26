@@ -98,7 +98,7 @@ JWT имеет формат `header.payload.signature`. Header и payload мож
 
 ## Короткий путь запроса каждой работы
 
-**ЛР1:** `attendance_report()` → `search_lecture_ids()` в ES → `find_groups()` в PG → `find_hierarchy()` в MongoDB → `find_group_schedules()` в Neo4j → `find_courses()/count_attended()` в PG → `rank_students()` → `load_profiles()` в Redis → `build_student()`.
+**ЛР1:** `attendance_report()` → `search_lecture_ids()` в ES → `find_groups()` в PG → `find_group_schedules()` в Neo4j → `find_courses()/count_attended()` в PG → `rank_students()` → `load_profiles()` в Redis → `build_student()`.
 
 **ЛР2:** `classroom_capacity()` → `find_courses()/find_lectures()/find_groups()` в PG → `find_audience()` в Neo4j → `summarize_audience()` → `find_hierarchy()` в MongoDB → DTO курсов, занятий и групп.
 
@@ -130,7 +130,7 @@ JWT имеет формат `header.payload.signature`. Header и payload мож
 
 | Работа | Параметры | На что обратить внимание |
 |---|---|---|
-| ЛР1 | `term=Базы данных`, `period_start=2025-09-08`, `period_end=2025-12-31`, `limit=10` | Десять студентов; план, посещения, процент; последовательность пяти хранилищ |
+| ЛР1 | `term=Базы данных`, `period_start=2025-09-08`, `period_end=2025-12-31`, `limit=10` | Десять студентов; план, посещения, процент; четыре хранилища; группа, специальность и кафедра из PostgreSQL |
 | ЛР2 | `semester=5`, `enrollment_year=2023` | Курсы и оборудованные занятия обоих типов; число слушателей и вместимость |
 | ЛР3 | `group_name=БСБО-01-23`, те же даты | Все студенты группы, специальные курсы и часы |
 | ЛР3, полный план | Та же группа, оба поля дат пустые | План за всё расписание; разные часы у выбравших/не выбравших электив |

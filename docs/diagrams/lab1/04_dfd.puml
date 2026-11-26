@@ -37,13 +37,13 @@ Neo -down-> Reports : schedule_id, lecture_id;\nстуденты групп с �
 Reports -left-> ES : ЛР1: слово или фраза
 ES -right-> Reports : lecture_id материалов с термином
 Reports -down-> PG : ЛР1: lecture_id, schedule_id, недели;\nЛР2: семестр, год набора, оборудование;\nЛР3: группа, кафедра, флаг; schedule_id, недели
-PG -up-> Reports : группы, курсы; посещения;\nкарточки при промахах Redis
+PG -up-> Reports : группы, специальности, кафедры, курсы; посещения;\nкарточки при промахах Redis
 Reports -up-> Redis : ЛР1 и ЛР3: номера зачёток;\nвосстановленная карточка + TTL
 Redis -down-> Reports : карточки студентов
-Reports -down-> Mongo : department_id
-Mongo -up-> Reports : кафедра → институт → вуз
+Reports -down-> Mongo : только ЛР2 и ЛР3: department_id
+Mongo -up-> Reports : ЛР2 и ЛР3: кафедра → институт → вуз
 note bottom of Reports
-  Реализованы ЛР1–ЛР3; хранилища выбираются по задаче.
+  ЛР1: ES, PostgreSQL, Neo4j, Redis. MongoDB — только ЛР2 и ЛР3.
   Запись в Redis при восстановлении: карточка + TTL 24 часа.
   Генератор показан отдельно в C4: DFD описывает запросы отчётов.
   Посещения — только PostgreSQL; в Neo4j — учебные связи.
