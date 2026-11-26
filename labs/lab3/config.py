@@ -2,7 +2,6 @@ import os
 from pathlib import Path
 
 SERVICE_PUBLIC_KEY = Path(os.environ["SERVICE_PUBLIC_KEY_FILE"]).read_bytes()
-PG_DSN = os.environ["PG_DSN"]
 NEO4J_URI = os.environ["NEO4J_URI"]
 NEO4J_USER = os.environ["NEO4J_USER"]
 NEO4J_PASSWORD = os.environ["NEO4J_PASSWORD"]
@@ -13,4 +12,3 @@ REDIS_PASSWORD = os.environ["REDIS_PASSWORD"]
 
 LECTURE_TYPE = "Лекция"
 ACADEMIC_HOURS_PER_LECTURE = 2
-PROFILE_TTL_SEC = 24 * 3600

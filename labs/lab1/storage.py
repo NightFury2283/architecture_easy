@@ -33,14 +33,7 @@ SELECT g.id::text AS group_id, g.name AS group_name,
 FROM student_group g
 JOIN specialty sp ON sp.id = g.specialty_id
 JOIN department d ON d.id = g.department_id
-WHERE EXISTS (
-    SELECT 1
-    FROM lecture l
-    JOIN lecture_course c ON c.id = l.course_id
-    WHERE c.specialty_id = g.specialty_id
-      AND l.id = ANY(%(lecture_ids)s::uuid[])
-      AND l.lecture_type = %(lecture_type)s
-)
+WHERE g.id = ANY(%(group_ids)s::uuid[])
 """
 
 COURSES_SQL = """
@@ -52,32 +45,19 @@ GROUP BY c.id, c.name, c.semester
 ORDER BY c.name
 """
 
-# курс по выбору засчитывается только записавшимся на него студентам (ELECTED)
 SCHEDULES_CYPHER = """
-MATCH (g:StudentGroup)-[:HAS_SCHEDULE]->(sc:Schedule)-[:FOR_LECTURE]->(l:Lecture)<-[:HAS_LECTURE]-(c:Course)
-WHERE g.pg_id IN $group_ids AND l.pg_id IN $lecture_ids AND l.type = $lecture_type
-  AND sc.date >= $start AND sc.date <= $end
-WITH g, c, collect(DISTINCT sc.pg_id) AS schedule_ids, collect(DISTINCT l.pg_id) AS lecture_ids
-MATCH (st:Student)-[:MEMBER_OF]->(g)
-WHERE NOT c.is_elective OR (st)-[:ELECTED]->(c)
-RETURN g.pg_id AS group_id, schedule_ids, lecture_ids,
-       collect({id: st.pg_id, card: st.student_card_number}) AS students
+MATCH (g:StudentGroup)<-[:MEMBER_OF]-(st:Student)-[r:SCHEDULED]->(l:Lecture)<-[:HAS_LECTURE]-(c:Course)
+WHERE l.pg_id IN $lecture_ids AND l.type = $lecture_type AND $start <= r.date <= $end
+WITH g, c, st, collect(DISTINCT r.schedule_id) AS planned, collect(DISTINCT l.pg_id) AS lectures
+RETURN g.pg_id AS group_id, c.pg_id AS course_id,
+       collect({id:st.pg_id, card:st.student_card_number, planned:planned, lectures:lectures}) AS students
 """
 
 ATTENDANCE_SQL = """
-SELECT student_id::text AS student_id, COUNT(*) FILTER (WHERE is_present) AS attended
-FROM attendance
-WHERE schedule_id = ANY(%(schedule_ids)s::uuid[])
-  AND week_start_date = ANY(%(weeks)s::date[])
+SELECT student_id::text, array_agg(schedule_id::text) AS present
+FROM attendance WHERE schedule_id = ANY(%(schedule_ids)s::uuid[]) AND is_present
+  AND week_start_date BETWEEN %(first_week)s AND %(last_week)s
 GROUP BY student_id
-"""
-
-STUDENTS_SQL = """
-SELECT id::text AS id, student_card_number, first_name, last_name, patronymic, email,
-       enrollment_date::text AS enrollment_date, group_id::text AS group_id,
-       department_id::text AS department_id
-FROM student
-WHERE student_card_number = ANY(%(cards)s)
 """
 
 
@@ -94,59 +74,38 @@ def search_lecture_ids(term: str) -> list[str]:
     return sorted({hit["_source"]["lecture_id"] for hit in res["hits"]["hits"]})
 
 
-def find_groups(lecture_ids: list[str]) -> list[dict]:
-    """PostgreSQL: группы со специальностью и кафедрой, у которых есть найденные лекции."""
-    return _pg_query(GROUPS_SQL, {"lecture_ids": lecture_ids, "lecture_type": config.LECTURE_TYPE})
+def find_groups(group_ids: list[str]) -> dict[str, dict]:
+    return {g["group_id"]: g for g in _pg_query(GROUPS_SQL, {"group_ids": group_ids})}
 
 
 def find_courses(lecture_ids: list[str]) -> list[dict]:
     """PostgreSQL: курсы и число лекций в них, содержащих термин."""
     return _pg_query(COURSES_SQL, {"lecture_ids": lecture_ids, "lecture_type": config.LECTURE_TYPE})
 
-def find_group_schedules(group_ids: list[str], lecture_ids: list[str],
+def find_group_schedules(lecture_ids: list[str],
                          start: date, end: date) -> list[dict]:
     """Neo4j: по каждой группе и курсу занятия за период и студенты, которые должны их посещать."""
     with _neo4j.session() as session:
-        records = session.run(SCHEDULES_CYPHER, group_ids=group_ids, lecture_ids=lecture_ids,
+        records = session.run(SCHEDULES_CYPHER, lecture_ids=lecture_ids,
                               lecture_type=config.LECTURE_TYPE, start=start, end=end)
         return [record.data() for record in records]
 
 
-def count_attended(schedule_ids: list[str], start: date, end: date) -> dict[str, int]:
-    """PostgreSQL: число посещённых занятий. Список недель даёт partition pruning по week_start_date."""
-    first_monday = start - timedelta(days=start.weekday())
-    weeks = [first_monday + timedelta(weeks=i) for i in range((end - first_monday).days // 7 + 1)]
-    rows = _pg_query(ATTENDANCE_SQL, {"schedule_ids": schedule_ids, "weeks": weeks})
-    return {row["student_id"]: row["attended"] for row in rows}
+def find_present(schedule_ids: list[str], start: date, end: date) -> dict[str, set[str]]:
+    rows = _pg_query(ATTENDANCE_SQL, {"schedule_ids": schedule_ids,
+                     "first_week": start - timedelta(days=start.weekday()),
+                     "last_week": end - timedelta(days=end.weekday())})
+    return {r["student_id"]: set(r["present"]) for r in rows}
 
 
-def load_profiles(cards: list[str]) -> tuple[dict[str, dict], int]:
-    """Redis: профили по номеру зачётки; промахи дочитываются из PG и кладутся в Redis с TTL."""
+def load_profiles(cards: list[str]) -> dict[str, dict]:
     pipe = _redis.pipeline()
     for card in cards:
         pipe.hgetall(f"student:{card}")
     profiles = dict(zip(cards, pipe.execute()))
-
-    missing = [card for card, profile in profiles.items() if not _complete_profile(profile, card)]
-    if missing:
-        restored = {}
-        for row in _pg_query(STUDENTS_SQL, {"cards": missing}):
-            profile = {k: v for k, v in row.items() if v is not None}
-            card = row["student_card_number"]
-            if not _complete_profile(profile, card):
-                raise InconsistentDataError("Неполная карточка студента в PostgreSQL")
-            restored[card] = profile
-        if set(restored) != set(missing):
-            raise InconsistentDataError("Студент из графа отсутствует в PostgreSQL")
-        pipe = _redis.pipeline()
-        for card, profile in restored.items():
-            key = f"student:{card}"
-            pipe.delete(key)
-            pipe.hset(key, mapping=profile)
-            pipe.expire(key, config.PROFILE_TTL_SEC)
-            profiles[card] = profile
-        pipe.execute()
-    return profiles, len(missing)
+    if any(not _complete_profile(profile, card) for card, profile in profiles.items()):
+        raise InconsistentDataError("В Redis отсутствует полная карточка студента")
+    return profiles
 
 
 def _complete_profile(profile: dict, card: str) -> bool:

@@ -26,9 +26,9 @@ UUID = uuid.UUID(int=rnd.getrandbits(128), version=4);
 :4 курса (1 по выбору) и student_course (~50%),
 48 лекций (order % 4 = 0 → 'Практика'),
 48 материалов «Курс «…». Тема: …»;
-:У лекции: department_id и is_special_discipline.
-27 специальных лекций технической кафедры,
-requires_equipment — отдельный BOOLEAN для ЛР2;
+:У курса и группы свои department_id.
+ЛР3 сопоставляет кафедры через связи,
+requires_equipment у занятия используется в ЛР2;
 :1920 занятий: каждое занятие у каждой группы,
 week_start_date = понедельник одной из 20 недель,
 scheduled_date = пн–пт той же недели;
@@ -57,12 +57,12 @@ partition "3. MongoDB" {
   create_index lecture_id, course_id;
 }
 partition "4. Neo4j" {
-  :MATCH (n) DETACH DELETE n;
-  :CREATE CONSTRAINT pg_id UNIQUE (7 меток);
-  :UNWIND $rows MERGE узлы, пачки по 1000;
-  :UNWIND $rows MERGE связи, включая
-  HAS_SCHEDULE, FOR_LECTURE, ELECTED
-  (attendance не загружается);
+  :Ограничения pg_id для шести меток;
+  :В одной транзакции заменить учебный граф;
+  :Группа и курс → кафедра (BELONGS_TO);
+  :Студент → занятие (SCHEDULED)
+  по расписанию группы и выбору электива.
+  На ребре schedule_id, date, is_present;
 }
 partition "5. Elasticsearch" {
   :delete + create индексов specialties,

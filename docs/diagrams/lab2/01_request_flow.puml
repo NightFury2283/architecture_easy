@@ -9,27 +9,20 @@ participant "API Gateway\n:8000" as GW
 participant "Lab2-service\n:8002, внутренняя сеть" as Lab
 database "PostgreSQL\napp_lab (SELECT)" as PG
 database "Neo4j" as Neo
-database "MongoDB" as Mongo
 autonumber
 User -> GW : GET /api/v1/labs/lab2/classroom-capacity\nsemester=5&enrollment_year=2023\nBearer: пользовательский JWT
 GW -> GW : verify_jwt: HS256, срок, назначение user
 GW -> GW : create_service_token('lab2-service')\nRS256, закрытый ключ, срок 60 с
 GW -> Lab : Те же параметры; Bearer: service JWT
 Lab -> Lab : verify_service_token: открытый ключ\naud = lab2-service; проверка параметров
-Lab -> PG : Курсы семестра + группы года набора\nlecture.requires_equipment = true\nПолные поля курса, занятия и кафедры
-PG --> Lab : Курсы, занятия, группы-кандидаты
-note right of PG
-  Оборудование — BOOLEAN только в PG.
-  В ЛР2 подходят и лекции, и практики.
-end note
-Lab -> Neo : Группы и lecture_id из PostgreSQL\nGroup → Schedule → Lecture ← Course\nStudent -MEMBER_OF-> Group; ELECTED
-Neo --> Lab : По занятию и группе:\nschedule_id[], уникальные student_id[]
-Lab -> Lab : Множества убирают дубли:\nуникальные слушатели лекции/курса\nвместимость = максимум отдельного проведения
-Lab -> Mongo : department_id назначенных занятий\nfind + projection
-Mongo --> Lab : Институт и университет
+Lab -> Neo : семестр курса, год набора группы, requires_equipment
+Neo --> Lab : на каждое проведение — группа, курс, занятие,\nуникальные слушатели и совпадение кафедр
+Lab -> PG : UUID выбранных курсов, занятий и групп
+PG --> Lab : описание курса, занятия и специальности; кафедра, институт, вуз
+Lab -> Lab : общий охват = объединение слушателей;\nвместимость = максимум слушателей одного проведения
 Lab --> GW : Курсы → занятия → группы;\nслушатели, вместимость, steps
 GW --> User : JSON-отчёт и HTTP-статус
-note over Lab, Mongo
+note over Lab, Neo
   Нет подходящих или назначенных занятий → 200 и courses=[];
   ошибка зависимости / несогласованность → 503.
   Вместимость не определяется по фактической посещаемости.

@@ -42,29 +42,13 @@ lab -> lab : verify_service_token: открытый RSA-ключ\nRS256; обя�
 lab -> es : match_phrase lecture_materials.content_text = term
 es --> lab : lecture_id[] (до 10 000)
 
-lab -> pg : student_group JOIN specialty, department\nEXISTS: lecture JOIN lecture_course\nспециальность курса = специальность группы; тип = 'Лекция'
-pg --> lab : группы-кандидаты + специальность, кафедра\n(курсы периода считаются после Neo4j)
-
-
-lab -> n4 : StudentGroup → Schedule → Lecture ← Course\nфильтр: группы, lecture_id, тип, Schedule.date в периоде;\nStudent -[:MEMBER_OF]-> группа\n(курс по выбору — только при Student -[:ELECTED]-> Course)
-n4 --> lab : по группе и курсу: schedule_id[], lecture_id[],\nстуденты {id, card}
-
-lab -> pg : курсы и COUNT(lecture.id) по уникальным\nlecture_id из расписания выбранного периода
-pg --> lab : matched_courses и matched_lectures за период
-
-lab -> pg : attendance: COUNT(*) FILTER (WHERE is_present)\nWHERE schedule_id = ANY(…)\nAND week_start_date = ANY(понедельники периода)
-note right of pg : partition pruning:\nчитаются только партиции\nнедель периода
-pg --> lab : attended по student_id
-
-lab -> lab : процент = attended / planned × 100;\nсортировка ↑, top limit
-
+lab -> n4 : lecture_id, тип Лекция, период
+n4 --> lab : группа и курс; по студенту — зачётка,\nличные schedule_id и lecture_id
+lab -> pg : выбранные group_id и lecture_id;\nприсутствие по schedule_id и неделям
+pg --> lab : группы, специальности, кафедры, курсы;\nпроведения с is_present по студенту
+lab -> lab : пересечь назначения и отметки студента;\nотсортировать по точной доле, взять первые limit
 lab -> rd : pipeline HGETALL student:{зачётка}
-rd --> lab : профили
-opt отсутствующие или неполные карточки
-  lab -> pg : SELECT student WHERE student_card_number = ANY(…)
-  pg --> lab : профили
-  lab -> rd : pipeline DEL повреждённой карточки + HSET + EXPIRE 86400
-end
+rd --> lab : карточки студентов рейтинга
 
 lab --> gw : 200 ReportResponse\n(students[], matched_courses[], steps[])
 gw --> user : ответ и статус сервиса как есть

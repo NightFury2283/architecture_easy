@@ -28,8 +28,7 @@ package "Redis — профили студентов" as RD #FDECEA {
   }
   note bottom of rd_student
     Только студенты, без кэша отчётов.
-    TTL 24 ч только у записей,
-    дочитанных из PG при промахе.
+    Карточки загружает генератор.
   end note
 }
 
@@ -59,14 +58,13 @@ package "MongoDB — база university" as MG #E6F4EA {
   }
 }
 
-package "Neo4j — группы, расписание, лекции (посещаемость НЕ хранится)" as N4 #FFF4E0 {
+package "Neo4j — план и отметка студента" as N4 #FFF4E0 {
   rectangle "Department" as n_dep
-  rectangle "Specialty" as n_spec
-  rectangle "StudentGroup" as n_grp
+  rectangle "Specialty\nname, code, degree_level, duration_years" as n_spec
+  rectangle "StudentGroup\nname, enrollment_year, curator" as n_grp
   rectangle "Student\n(last_name, student_card_number)" as n_st
-  rectangle "<b>Course — все курсы</b>\n(name, is_elective)" as n_course
-  rectangle "Lecture\n(title, type, department_id,\nis_special_discipline)" as n_lec
-  rectangle "Schedule\n(date)" as n_sch
+  rectangle "Course\nname, semester, total_hours, is_elective" as n_course
+  rectangle "Lecture\ntitle, type, requires_equipment" as n_lec
 
   n_dep --> n_spec : HAS_SPECIALTY
   n_grp --> n_spec : STUDIES
@@ -76,12 +74,11 @@ package "Neo4j — группы, расписание, лекции (посещ�
   n_st --> n_course : ELECTED
   n_spec --> n_course : HAS_COURSE
   n_course --> n_lec : HAS_LECTURE
-  n_grp --> n_sch : HAS_SCHEDULE
-  n_sch --> n_lec : FOR_LECTURE
-  note bottom of n_sch
-    У каждого узла pg_id (UNIQUE).
-    Цепочка: Student → StudentGroup →
-    Schedule → Lecture ← Course
+  n_course --> n_dep : BELONGS_TO
+  n_st --> n_lec : SCHEDULED\nschedule_id, date, is_present
+  note bottom of n_lec
+    Одно ребро = одно проведение для одного студента.
+    ЛР3 сравнивает кафедру курса и кафедру группы.
   end note
 }
 
@@ -106,7 +103,7 @@ pg_people ..> rd_student : student
 pg_org ..> mg_org : university … department,\nspecialty, group, student
 pg_plan ..> mg_mat : lecture_material
 pg_people ..> n_st : student, student_group,\nstudent_course
-pg_journal ..> n_sch : schedule
+pg_journal ..> n_lec : schedule + attendance\nна ребре SCHEDULED
 pg_plan ..> n_lec : lecture_course, lecture
 pg_plan ..> es_mat : lecture_material.content_text
 pg_plan ..> es_course : lecture_course

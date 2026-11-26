@@ -35,25 +35,22 @@ def verify_service_token(credentials: HTTPAuthorizationCredentials | None = Depe
                             headers={"WWW-Authenticate": "Bearer"}) from exc
 
 
-def rank_students(blocks: list[dict], attended: dict[str, int]) -> list[dict]:
-    """Считает процент посещения и сортирует студентов от худших к лучшим."""
-
-    # blocks (список словарей) данные о группах
-    # attended (словарь) - посещения
-    students: dict[str, dict] = {}
+def rank_students(blocks: list[dict], present: dict[str, set[str]]) -> list[dict]:
+    students = {}
     for block in blocks:
         for st in block["students"]:
             row = students.setdefault(st["id"], {"student_id": st["id"], "card": st["card"],
-                                                 "group_id": block["group_id"], "planned": 0})
-            row["planned"] += len(block["schedule_ids"]) # число плановых занятий, не часов
-            #+= чтобы точно посчитать все занятия, и не перезаписать
+                                                 "group_id": block["group_id"], "schedules": set()})
+            row["schedules"].update(st["planned"])
     for row in students.values():
-        row["attended"] = attended.get(row["student_id"], 0) #ищем посещения студента
-        if not 0 <= row["attended"] <= row["planned"] or row["planned"] == 0:
-            raise storage.InconsistentDataError("Расписание и посещения не согласованы")
-        row["percent"] = round(100 * row["attended"] / row["planned"], 2) # считаем процент
+        planned = row.pop("schedules")
+        row["planned"] = len(planned)
+        # Считаем отметки только на собственных назначениях студента.
+        row["attended"] = len(planned.intersection(present.get(row["student_id"], ())))
+        row["percent"] = round(100 * row["attended"] / row["planned"], 2)
     return sorted(students.values(), key=lambda r: (
         Fraction(r["attended"], r["planned"]), -r["planned"], r["student_id"]))
+
 
 # сборка всех полученных данных для ответа пользователю
 def build_student(row: dict, group: dict, profile: dict) -> StudentReport:
@@ -105,51 +102,27 @@ def attendance_report(
         if not lecture_ids:
             return report()
 
-        #по найденным ids ищем курсы и в них группы
-
-        # Справочник group_id -> группа, специальность и кафедра.
-        #по найденным UUID Postgres опреляет курсы и группы соотв. специальностей
-        groups = {g["group_id"]: g for g in storage.find_groups(lecture_ids)}
-        note("PostgreSQL", "группы со специальностью и кафедрой; EXISTS подходящей лекции в курсах специальности",
-             f"групп-кандидатов: {len(groups)}; только lecture_type = Лекция")
-        if not groups:
+        # Один блок соответствует группе и курсу. У каждого слушателя свой список назначений.
+        blocks = storage.find_group_schedules(lecture_ids, period_start, period_end)
+        listeners = [st for b in blocks for st in b["students"]]
+        schedule_ids = sorted({sid for st in listeners for sid in st["planned"]})
+        period_lectures = sorted({lid for st in listeners for lid in st["lectures"]})
+        note("Neo4j", "SCHEDULED: слушатели и проведения лекций за период",
+             f"групп и курсов: {len(blocks)}, проведений: {len(schedule_ids)}")
+        if not blocks:
             return report()
 
-        # получаем группы из Neo4j
-        #определить реальные занятия за период и их слушателей
-        #Один блок соответствует сочетанию группы и курса.
-        #делаем запрос в постгрес полсе неофордж. просто студентов можно получить оттуда или 
-        #или сразу из neo4j инфу о студенте и когда он должен посетить эту лекцию.
-        #потом фильтруем в аттенденсе через постгрес
-        #не должно пересекаться потому что
-        #в конце редис
+        groups = storage.find_groups(sorted({b["group_id"] for b in blocks}))
+        courses = [CourseMatch(**c) for c in storage.find_courses(period_lectures)]
+        if any(b["group_id"] not in groups for b in blocks) or sum(c.lectures_count for c in courses) != len(period_lectures):
+            raise storage.InconsistentDataError("Группы или лекции графа отсутствуют в PostgreSQL")
+        present = storage.find_present(schedule_ids, period_start, period_end)
+        top = rank_students(blocks, present)[:limit]
+        note("PostgreSQL", "Группы, названия курсов и фактические посещения из attendance",
+             f"студентов в рейтинге: {len(top)}")
 
-        #неофордж потом постгре по второй
-        blocks = storage.find_group_schedules(list(groups), lecture_ids, period_start, period_end)
-        schedule_ids = sorted({sid for b in blocks for sid in b["schedule_ids"]})
-        period_lecture_ids = sorted({lid for b in blocks for lid in b["lecture_ids"]})
-        note("Neo4j", "StudentGroup -> Schedule -> Lecture <- Course за период, студенты групп",
-             f"групп: {len({b['group_id'] for b in blocks})}, лекций: {len(period_lecture_ids)}, занятий: {len(schedule_ids)}, "
-             f"студентов: {len({st['id'] for b in blocks for st in b['students']})}")
-        if not schedule_ids:
-            return report()
-
-        #посещённые занятия
-        courses = [CourseMatch(**c) for c in storage.find_courses(period_lecture_ids)]
-        #фактические посещения
-        attended = storage.count_attended(schedule_ids, period_start, period_end)
-
-        #считаем топ студентов по посещениям
-        top = rank_students(blocks, attended)[:limit]
-        if not top:
-            return report(courses)
-        note("PostgreSQL", "attendance по schedule_id, партиции по week_start_date",
-             f"отобрано студентов: {len(top)}, процент: {top[0]['percent']}% … {top[-1]['percent']}%")
-
-        # для найденных студентов по зачётке ищем фамилии
-        profiles, misses = storage.load_profiles([row["card"] for row in top])
-        note("Redis", "HGETALL student:{зачётка} одним pipeline",
-             f"попаданий: {len(top) - misses}, промахов (дочитано из PG): {misses}")
+        profiles = storage.load_profiles([row["card"] for row in top])
+        note("Redis", "Карточки выбранных студентов по зачётке", f"карточек: {len(profiles)}")
         for row in top:
             profile = profiles[row["card"]]
             if (profile["id"] != row["student_id"] or profile["group_id"] != row["group_id"]):

@@ -8,7 +8,8 @@ class Step(BaseModel):
 
 
 class GroupAudience(BaseModel):
-    """Отдельные проведения одной группы имеют одинаковый eligible-состав."""
+    """Уникальные слушатели группы по всем проведениям."""
+    is_special_discipline: bool
     group_id: str
     group_name: str
     enrollment_year: int
@@ -25,7 +26,7 @@ class LectureAudience(BaseModel):
     lecture_type: str
     order_number: int
     requires_equipment: bool
-    is_special_discipline: bool
+    is_special_discipline: bool | None
     department_id: str
     department_name: str
     institute_name: str

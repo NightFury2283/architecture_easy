@@ -71,6 +71,7 @@ CREATE TABLE department_specialty (
 );
 
 CREATE TABLE lecture_course (
+  department_id UUID NOT NULL REFERENCES department(id),
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   specialty_id UUID NOT NULL REFERENCES specialty(id),
   name VARCHAR NOT NULL,
@@ -90,7 +91,6 @@ CREATE TABLE lecture (
   lecture_type VARCHAR NOT NULL,
   order_number INT NOT NULL,
   requires_equipment BOOLEAN NOT NULL DEFAULT false,
-  is_special_discipline BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ DEFAULT now(), created_by TEXT DEFAULT current_user,
   updated_at TIMESTAMPTZ DEFAULT now(), updated_by TEXT DEFAULT current_user
 );

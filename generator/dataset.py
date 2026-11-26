@@ -66,7 +66,9 @@ def build_dataset(seed=42, n_groups=40, students_per_group=50):
 
     # --- Курсы и запись на курсы по выбору ---
     lecture_courses = [{"id": new_id(), "specialty_id": spec_id, "name": n, "semester": s,
-                        "total_hours": h, "is_elective": e} for n, s, h, e in COURSES]
+                        "total_hours": h, "is_elective": e,
+                        "department_id": departments[0]["id"] if idx == 0 else main_dep_id}
+                       for idx, (n, s, h, e) in enumerate(COURSES)]
     student_courses = [{"id": new_id(), "student_id": s["id"], "course_id": c["id"]}
                        for c in lecture_courses if c["is_elective"]
                        for s in students if rnd.random() < ELECTIVE_SHARE]
@@ -79,8 +81,7 @@ def build_dataset(seed=42, n_groups=40, students_per_group=50):
             # название курса и тема в тексте: по ним работает полнотекстовый поиск
             text = f"Курс «{course['name']}». Тема: {topic}. {fake.text(max_nb_chars=250)}"
             lecture = {"id": new_id(), "course_id": course["id"],
-                       "department_id": departments[0]["id"] if c_idx == 0 else main_dep_id,
-                       "is_special_discipline": c_idx != 0 and order % 4 != 0,
+                       "department_id": course["department_id"],
                        "title": f"{course['name']}: {topic}", "annotation": text,
                        "lecture_type": PRACTICE if order % 4 == 0 else LECTURE,
                        "order_number": order, "requires_equipment": rnd.random() < 0.4}

@@ -11,12 +11,12 @@ skinparam rectangle {
 rectangle "PostgreSQL (мастер)\n13 таблиц, все поля" as PG #E8F0FE
 rectangle "Redis\nstudent:{зачётка}" as RD #FDECEA
 rectangle "MongoDB\norganization, materials" as MG #E6F4EA
-rectangle "Neo4j\n7 типов узлов, 9 типов связей" as N4 #FFF4E0
+rectangle "Neo4j\n6 типов узлов, 8 типов связей" as N4 #FFF4E0
 rectangle "Elasticsearch\n3 индекса" as ES #F3E8FD
 
 PG -down-> RD : student
 PG -down-> MG : оргструктура,\nгруппы, студенты,\nматериалы
-PG -down-> N4 : группы, студенты,\nкурсы, лекции,\nрасписание, ELECTED
+PG -down-> N4 : группы, студенты,\nкурсы, лекции,\nрасписание + отметки, ELECTED
 PG -down-> ES : тексты материалов,\nкурсы, специальности
 
 legend bottom left
@@ -24,16 +24,16 @@ legend bottom left
 | university | name, short_name, address, founded_year | — | — | organization: _id, name, short_name | — | — |
 | institute | name, short_name, dean | university_id → university | — | institutes[]: _id, name, short_name | — | — |
 | department | name, short_name, head | institute_id → institute | — | departments[]: _id, name, short_name | Department: name | — |
-| specialty | name, code, degree_level, duration_years | — | — | departments[].specialties[]: _id, name, code | Specialty: name | specialties: name, code |
+| specialty | name, code, degree_level, duration_years | — | — | departments[].specialties[]: _id, name, code | Specialty: name, code, degree_level, duration_years | specialties: name, code |
 | department_specialty | is_primary | department_id, specialty_id (M:N) | — | specialties[].is_primary | (Department)-[:HAS_SPECIALTY]->(Specialty) | — |
-| student_group | name, enrollment_year, curator | specialty_id, department_id | — | departments[].groups[]: _id, name | StudentGroup: name; STUDIES, BELONGS_TO | — |
+| student_group | name, enrollment_year, curator | specialty_id, department_id | — | departments[].groups[]: _id, name | StudentGroup: name, enrollment_year, curator; STUDIES, BELONGS_TO | — |
 | student | student_card_number, first_name, last_name, patronymic, email, enrollment_date | group_id, department_id | <b>все поля</b> + group_id, department_id | groups[].students[]: _id, student_card_number, full_name | Student: last_name, student_card_number; MEMBER_OF, BELONGS_TO | — |
-| lecture_course | name, semester, total_hours, is_elective | specialty_id → specialty | — | — | Course: name, is_elective; HAS_COURSE | courses: name, semester, specialty_id |
+| lecture_course | name, semester, total_hours, is_elective | specialty_id, department_id | — | — | Course: name, semester, total_hours, is_elective; HAS_COURSE, BELONGS_TO | courses: name, semester, specialty_id |
 | student_course | — | student_id, course_id (M:N) | — | — | (Student)-[:ELECTED]->(Course) | — |
-| lecture | title, annotation, lecture_type, order_number, requires_equipment, is_special_discipline | course_id → lecture_course; department_id → department | — | — | Lecture: title, type, department_id, is_special_discipline; HAS_LECTURE | — |
+| lecture | title, annotation, lecture_type, order_number, requires_equipment | course_id → lecture_course; department_id → department | — | — | Lecture: title, type, requires_equipment; HAS_LECTURE | — |
 | lecture_material | content_type, content_text, file_url, metadata | lecture_id → lecture | — | materials: lecture_id, course_id, content_type, file_url, metadata | — | lecture_materials: content_text, lecture_id |
-| schedule | scheduled_date, week_start_date, start_time, end_time, classroom | lecture_id, group_id | — | — | Schedule: date; HAS_SCHEDULE, FOR_LECTURE | — |
-| attendance | week_start_date, is_present, marked_at (20 партиций) | schedule_id, student_id | — | — | <b>не хранится</b> | — |
+| schedule | scheduled_date, week_start_date, start_time, end_time, classroom | lecture_id, group_id | — | — | Student → Lecture: SCHEDULED.schedule_id, date | — |
+| attendance | week_start_date, is_present, marked_at (20 партиций) | schedule_id, student_id | — | — | SCHEDULED.is_present | — |
 end legend
 
 note right of N4

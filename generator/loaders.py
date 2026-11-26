@@ -113,59 +113,80 @@ def load_mongo(ds, uri):
     db.materials.create_index("course_id")
 
 
-# --- 4. Neo4j: Student -> StudentGroup -> Schedule -> Lecture <- Course (attendance НЕ храним) ---
+# --- 4. Neo4j: одно ребро SCHEDULED на студента и проведение ---
 def load_neo4j(ds, uri, user, pwd):
     print("Загрузка в Neo4j...")
     driver = GraphDatabase.driver(uri, auth=(user, pwd))
-    with driver.session() as s:
-        s.run("MATCH (n) DETACH DELETE n")
+    with driver, driver.session() as s:
         for label in ["Student", "StudentGroup", "Department", "Specialty",
-                      "Course", "Lecture", "Schedule"]:
+                      "Course", "Lecture"]:
             s.run(f"CREATE CONSTRAINT {label.lower()}_pg IF NOT EXISTS "
                   f"FOR (n:{label}) REQUIRE n.pg_id IS UNIQUE")
 
-        def run(query, rows):
-            for batch in _batches(rows):
-                s.run(query, rows=batch)
+        s.execute_write(_write_graph, ds)
 
-        schedules = [{"id": x["id"], "group_id": x["group_id"], "lecture_id": x["lecture_id"],
-                      "date": x["scheduled_date"]} for x in ds["schedules"]]
 
-        # узлы
-        run("UNWIND $rows AS r MERGE (n:Department {pg_id: r.id}) SET n.name = r.name", ds["departments"])
-        run("UNWIND $rows AS r MERGE (n:Specialty {pg_id: r.id}) SET n.name = r.name", ds["specialties"])
-        run("UNWIND $rows AS r MERGE (n:StudentGroup {pg_id: r.id}) SET n.name = r.name", ds["groups"])
-        run("UNWIND $rows AS r MERGE (n:Student {pg_id: r.id}) "
-            "SET n.last_name = r.last_name, n.student_card_number = r.student_card_number", ds["students"])
-        run("UNWIND $rows AS r MERGE (n:Course {pg_id: r.id}) "
-            "SET n.name = r.name, n.is_elective = r.is_elective", ds["lecture_courses"])
-        run("UNWIND $rows AS r MERGE (n:Lecture {pg_id: r.id}) "
-            "SET n.title = r.title, n.type = r.lecture_type, "
-            "n.department_id = r.department_id, n.is_special_discipline = r.is_special_discipline", ds["lectures"])
-        run("UNWIND $rows AS r MERGE (n:Schedule {pg_id: r.id}) SET n.date = r.date", schedules)
+def _write_graph(tx, ds):
+    # Все узлы и рёбра учебного графа сменяются одним коммитом.
+    tx.run("MATCH (n) WHERE any(label IN labels(n) WHERE label IN $labels) DETACH DELETE n",
+           labels=["Student", "StudentGroup", "Department", "Specialty", "Course", "Lecture", "Schedule"])
+    def run(query, rows):
+        for batch in _batches(rows):
+            tx.run(query, rows=batch).consume()
 
-        # связи
-        run("UNWIND $rows AS r MATCH (d:Department {pg_id: r.department_id}), (sp:Specialty {pg_id: r.specialty_id}) "
-            "MERGE (d)-[:HAS_SPECIALTY]->(sp)", ds["department_specialty"])
-        run("UNWIND $rows AS r MATCH (g:StudentGroup {pg_id: r.id}), (sp:Specialty {pg_id: r.specialty_id}) "
-            "MERGE (g)-[:STUDIES]->(sp)", ds["groups"])
-        run("UNWIND $rows AS r MATCH (g:StudentGroup {pg_id: r.id}), (d:Department {pg_id: r.department_id}) "
-            "MERGE (g)-[:BELONGS_TO]->(d)", ds["groups"])
-        run("UNWIND $rows AS r MATCH (st:Student {pg_id: r.id}), (g:StudentGroup {pg_id: r.group_id}) "
-            "MERGE (st)-[:MEMBER_OF]->(g)", ds["students"])
-        run("UNWIND $rows AS r MATCH (st:Student {pg_id: r.id}), (d:Department {pg_id: r.department_id}) "
-            "MERGE (st)-[:BELONGS_TO]->(d)", ds["students"])
-        run("UNWIND $rows AS r MATCH (st:Student {pg_id: r.student_id}), (c:Course {pg_id: r.course_id}) "
-            "MERGE (st)-[:ELECTED]->(c)", ds["student_courses"])
-        run("UNWIND $rows AS r MATCH (sp:Specialty {pg_id: r.specialty_id}), (c:Course {pg_id: r.id}) "
-            "MERGE (sp)-[:HAS_COURSE]->(c)", ds["lecture_courses"])
-        run("UNWIND $rows AS r MATCH (c:Course {pg_id: r.course_id}), (l:Lecture {pg_id: r.id}) "
-            "MERGE (c)-[:HAS_LECTURE]->(l)", ds["lectures"])
-        run("UNWIND $rows AS r MATCH (g:StudentGroup {pg_id: r.group_id}), (sc:Schedule {pg_id: r.id}) "
-            "MERGE (g)-[:HAS_SCHEDULE]->(sc)", schedules)
-        run("UNWIND $rows AS r MATCH (sc:Schedule {pg_id: r.id}), (l:Lecture {pg_id: r.lecture_id}) "
-            "MERGE (sc)-[:FOR_LECTURE]->(l)", schedules)
-    driver.close()
+    # узлы
+    run("UNWIND $rows AS r MERGE (n:Department {pg_id: r.id}) SET n.name = r.name", ds["departments"])
+    run("UNWIND $rows AS r MERGE (n:Specialty {pg_id: r.id}) SET n.name = r.name, n.code=r.code, n.degree_level=r.degree_level, n.duration_years=r.duration_years", ds["specialties"])
+    run("UNWIND $rows AS r MERGE (n:StudentGroup {pg_id: r.id}) SET n.name = r.name, n.enrollment_year=r.enrollment_year, n.curator=r.curator", ds["groups"])
+    run("UNWIND $rows AS r MERGE (n:Student {pg_id: r.id}) "
+        "SET n.last_name = r.last_name, n.student_card_number = r.student_card_number", ds["students"])
+    run("UNWIND $rows AS r MERGE (n:Course {pg_id: r.id}) "
+        "SET n.name = r.name, n.is_elective = r.is_elective, n.semester=r.semester, n.total_hours=r.total_hours", ds["lecture_courses"])
+    run("UNWIND $rows AS r MERGE (n:Lecture {pg_id: r.id}) "
+        "SET n.title = r.title, n.type = r.lecture_type, n.requires_equipment = r.requires_equipment", ds["lectures"])
+
+    # связи
+    run("UNWIND $rows AS r MATCH (d:Department {pg_id: r.department_id}), (sp:Specialty {pg_id: r.specialty_id}) "
+        "MERGE (d)-[:HAS_SPECIALTY]->(sp)", ds["department_specialty"])
+    run("UNWIND $rows AS r MATCH (g:StudentGroup {pg_id: r.id}), (sp:Specialty {pg_id: r.specialty_id}) "
+        "MERGE (g)-[:STUDIES]->(sp)", ds["groups"])
+    run("UNWIND $rows AS r MATCH (g:StudentGroup {pg_id: r.id}), (d:Department {pg_id: r.department_id}) "
+        "MERGE (g)-[:BELONGS_TO]->(d)", ds["groups"])
+    run("UNWIND $rows AS r MATCH (st:Student {pg_id: r.id}), (g:StudentGroup {pg_id: r.group_id}) "
+        "MERGE (st)-[:MEMBER_OF]->(g)", ds["students"])
+    run("UNWIND $rows AS r MATCH (st:Student {pg_id: r.id}), (d:Department {pg_id: r.department_id}) "
+        "MERGE (st)-[:BELONGS_TO]->(d)", ds["students"])
+    run("UNWIND $rows AS r MATCH (st:Student {pg_id: r.student_id}), (c:Course {pg_id: r.course_id}) "
+        "MERGE (st)-[:ELECTED]->(c)", ds["student_courses"])
+    run("UNWIND $rows AS r MATCH (sp:Specialty {pg_id: r.specialty_id}), (c:Course {pg_id: r.id}) "
+        "MERGE (sp)-[:HAS_COURSE]->(c)", ds["lecture_courses"])
+    run("UNWIND $rows AS r MATCH (c:Course {pg_id: r.course_id}), (l:Lecture {pg_id: r.id}) "
+        "MERGE (c)-[:HAS_LECTURE]->(l)", ds["lectures"])
+    run("UNWIND $rows AS r MATCH (c:Course {pg_id:r.id}), (d:Department {pg_id:r.department_id}) "
+        "MERGE (c)-[:BELONGS_TO]->(d)", ds["lecture_courses"])
+
+    by_group = {}
+    for student in ds["students"]:
+        by_group.setdefault(student["group_id"], []).append(student["id"])
+    elected = {(r["student_id"], r["course_id"]) for r in ds["student_courses"]}
+    electives = {c["id"] for c in ds["lecture_courses"] if c["is_elective"]}
+    course_of = {l["id"]: l["course_id"] for l in ds["lectures"]}
+    marks = {(a["student_id"], a["schedule_id"]): a["is_present"] for a in ds["attendances"]}
+    batch = []
+    query = ("UNWIND $rows AS r MATCH (s:Student {pg_id:r.student}), (l:Lecture {pg_id:r.lecture}) "
+             "CREATE (s)-[:SCHEDULED {schedule_id:r.schedule, date:r.date, is_present:r.present}]->(l)")
+    for sc in ds["schedules"]:
+        course = course_of[sc["lecture_id"]]
+        for student in by_group.get(sc["group_id"], ()):
+            if course in electives and (student, course) not in elected:
+                continue
+            batch.append(dict(student=student, lecture=sc["lecture_id"], schedule=sc["id"],
+                              date=sc["scheduled_date"], present=marks.get((student, sc["id"]), False)))
+            if len(batch) == 1000:
+                tx.run(query, rows=batch).consume()
+                batch = []
+    if batch:
+        tx.run(query, rows=batch).consume()
 
 
 # --- 5. Elasticsearch: specialties, lecture_materials, courses ---

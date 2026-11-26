@@ -84,6 +84,7 @@ entity student {
 
 ' ===== Курсы и занятия =====
 entity lecture_course {
+  * department_id : uuid <<FK>>
   * id : uuid <<PK>>
   --
   * specialty_id : uuid <<FK>>
@@ -112,7 +113,6 @@ entity lecture {
   * lecture_type : varchar  ('Лекция' | 'Практика')
   * order_number : int
   * requires_equipment : boolean = false
-  * is_special_discipline : boolean = false
 }
 
 entity lecture_material {
@@ -160,6 +160,7 @@ specialty ||--o{ student_group
 department ||--o{ student_group
 student_group ||--o{ student
 department ||--o{ student
+department ||--o{ lecture_course
 specialty ||--o{ lecture_course
 lecture_course ||--o{ lecture
 department ||--o{ lecture
@@ -207,7 +208,6 @@ note as rules
   с is_elective = true
   ..
   ЛР3: lecture_type = 'Лекция',
-  is_special_discipline = true,
-  lecture.department_id = кафедра группы
+  lecture_course.department_id = student_group.department_id
 end note
 @enduml

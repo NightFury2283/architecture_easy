@@ -31,25 +31,20 @@ def verify_service_token(credentials: HTTPAuthorizationCredentials | None = Depe
 
 
 def summarize_audience(blocks: list[dict]) -> dict[str, dict]:
-    """Повторы расписания не умножают слушателей.
-
-    В текущей модели одно Schedule принадлежит одной группе, а MEMBER_OF/ELECTED
-    не имеют интервалов действия. Поэтому eligible-состав группы одинаков
-    на повторениях этой лекции: максимум по группе равен максимуму по Schedule.
-    """
+    """Охват — объединение слушателей, вместимость — максимум одного проведения."""
     lectures: dict[str, dict] = {}
     for block in blocks:
-        if not block["student_ids"] or not block["schedule_ids"]:
-            continue
         row = lectures.setdefault(block["lecture_id"], {
-            "course_id": block["course_id"], "student_ids": set(), "schedule_ids": set(), "groups": {}})
+            "course_id": block["course_id"], "student_ids": set(), "schedule_ids": set(), "groups": {}, "capacity": 0})
         if row["course_id"] != block["course_id"]:
             raise storage.InconsistentDataError("Занятие связано с несколькими курсами")
-        group = row["groups"].setdefault(block["group_id"], {"student_ids": set(), "schedule_ids": set()})
+        group = row["groups"].setdefault(block["group_id"], {"student_ids": set(), "schedule_ids": set(),
+                                                         "is_special_discipline": block["is_special"]})
+        row["capacity"] = max(row["capacity"], len(block["student_ids"]))
         group["student_ids"].update(block["student_ids"])
-        group["schedule_ids"].update(block["schedule_ids"])
+        group["schedule_ids"].add(block["schedule_id"])
         row["student_ids"].update(block["student_ids"])
-        row["schedule_ids"].update(block["schedule_ids"])
+        row["schedule_ids"].add(block["schedule_id"])
     return lectures
 
 # 1. Сюда прилетает запрос от Gateway
@@ -71,35 +66,24 @@ def classroom_capacity(
                               courses=list(courses), steps=steps)
 
     try:
-        courses = storage.find_courses(semester, enrollment_year)
-        lectures = storage.find_lectures([course["course_id"] for course in courses]) if courses else []
-        groups = storage.find_groups(sorted({c["specialty_id"] for c in courses}), enrollment_year) if courses else []
-        note("PostgreSQL", "семестр курса, год набора; lecture.requires_equipment = true",
-             f"курсов-кандидатов: {len(courses)}, занятий: {len(lectures)}, групп: {len(groups)}")
-        if not courses or not lectures or not groups:
-            return report()
-
-        course_by_id = {course["course_id"]: course for course in courses}
-        lecture_by_id = {lecture["lecture_id"]: lecture for lecture in lectures}
-        group_by_id = {group["group_id"]: group for group in groups}
-        blocks = storage.find_audience(list(group_by_id), list(lecture_by_id))
-        for block in blocks:
-            lecture = lecture_by_id.get(block["lecture_id"])
-            group = group_by_id.get(block["group_id"])
-            if (lecture is None or group is None or lecture["course_id"] != block["course_id"] or
-                    group["specialty_id"] != course_by_id[lecture["course_id"]]["specialty_id"]):
-                raise storage.InconsistentDataError("Учебные связи Neo4j не согласованы с PostgreSQL")
+        blocks = storage.find_audience(semester, enrollment_year)
         audience = summarize_audience(blocks)
-        note("Neo4j", "StudentGroup -> Schedule -> Lecture <- Course; MEMBER_OF, ELECTED",
-             f"назначенных занятий программы: {len(audience)}, "
-             f"проведений: {len({s for row in audience.values() for s in row['schedule_ids']})}, "
-             f"уникальных слушателей: {len({s for row in audience.values() for s in row['student_ids']})}")
+        note("Neo4j", "Назначения по семестру, году набора и оборудованию",
+             f"проведений: {len(blocks)}, занятий программы: {len(audience)}")
         if not audience:
             return report()
 
-        hierarchy = storage.find_hierarchy({lecture_by_id[lid]["department_id"] for lid in audience})
-        note("MongoDB", "кафедра занятия -> институт -> университет (find + projection)",
-             f"кафедр найдено: {len(hierarchy)}")
+        course_ids = {b["course_id"] for b in blocks}
+        group_ids = {b["group_id"] for b in blocks}
+        courses = storage.find_courses(sorted(course_ids))
+        lectures = storage.find_lectures(sorted(audience))
+        group_by_id = {g["group_id"]: g for g in storage.find_groups(sorted(group_ids))}
+        if ({c["course_id"] for c in courses} != course_ids or set(group_by_id) != group_ids or
+                {l["lecture_id"] for l in lectures} != set(audience) or
+                any(l["course_id"] != audience[l["lecture_id"]]["course_id"] for l in lectures)):
+            raise storage.InconsistentDataError("Справочники PostgreSQL расходятся с назначениями")
+        note("PostgreSQL", "Описание выбранных курсов, занятий, групп, кафедр и вузов",
+             f"курсов: {len(courses)}, групп: {len(group_by_id)}")
 
         result = []
         for course in courses:
@@ -109,20 +93,19 @@ def classroom_capacity(
                 if lecture["course_id"] != course["course_id"] or lecture["lecture_id"] not in audience:
                     continue
                 stats = audience[lecture["lecture_id"]]
-                org = hierarchy.get(lecture["department_id"])
-                if org is None:
-                    raise storage.InconsistentDataError("Кафедра занятия отсутствует в MongoDB")
                 group_reports = [GroupAudience(
                     group_id=gid, group_name=group_by_id[gid]["group_name"],
                     enrollment_year=group_by_id[gid]["enrollment_year"],
-                    listeners_count=len(group["student_ids"]),
+                    listeners_count=len(group["student_ids"]), is_special_discipline=group["is_special_discipline"],
                     scheduled_classes_count=len(group["schedule_ids"]))
                     for gid, group in stats["groups"].items()]
                 group_reports.sort(key=lambda g: (g.group_name, g.group_id))
+                flags = {g.is_special_discipline for g in group_reports}
                 lecture_reports.append(LectureAudience(
-                    **lecture, **org, scheduled_classes_count=len(stats["schedule_ids"]),
+                    is_special_discipline=flags.pop() if len(flags) == 1 else None,
+                    **lecture, scheduled_classes_count=len(stats["schedule_ids"]),
                     total_listeners_count=len(stats["student_ids"]),
-                    required_room_capacity=max(g.listeners_count for g in group_reports),
+                    required_room_capacity=stats["capacity"],
                     groups=group_reports))
                 course_students.update(stats["student_ids"])
             if lecture_reports:

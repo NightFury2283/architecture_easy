@@ -7,7 +7,6 @@ skinparam sequenceMessageAlign left
 actor "Пользователь\nSwagger / curl" as User
 participant "API Gateway\n:8000" as GW
 participant "Lab3-service\n:8003, внутренняя сеть" as Lab
-database "PostgreSQL\napp_lab (SELECT)" as PG
 database "Neo4j" as Neo
 database "Redis" as Redis
 database "MongoDB" as Mongo
@@ -17,29 +16,14 @@ GW -> GW : verify_jwt: HS256, срок, назначение user
 GW -> GW : create_service_token('lab3-service')\nRS256, закрытый ключ, срок 60 с
 GW -> Lab : Те же параметры; Bearer: service JWT
 Lab -> Lab : verify_service_token: открытый ключ\naud=lab3-service; проверка группы и дат
-Lab -> PG : Полные поля группы; курсы специальности\nlecture_type='Лекция', is_special_discipline=true\nlecture.department_id = кафедра группы
-PG --> Lab : Группа, число студентов, курсы и lecture_id[]
-Lab -> Neo : Student -MEMBER_OF-> Group\nОтдельно OPTIONAL MATCH ELECTED
-Neo --> Lab : Все студенты группы, зачётки, выбранные курсы
-Lab -> Neo : Group → Schedule → Lecture ← Course\nТолько lecture_id из PG; границы дат включительно
-Neo --> Lab : По курсу: уникальные schedule_id[] и даты
-note right of Neo
-  Состав читается отдельно от расписания:
-  пустой период сохраняет всех студентов.
-  Без дат выбирается весь доступный план.
-end note
-Lab -> PG : attendance по schedule_id и student_id\nНедельные партиции из дат выбранных занятий
-PG --> Lab : Посещённые занятия по студенту и курсу
-Lab -> Redis : pipeline HGETALL student:{зачётка}
-Redis --> Lab : Карточки студентов
-opt Нет карточки или обязательных полей
-  Lab -> PG : Профили по зачёткам
-  PG --> Lab : Полные поля студентов
-  Lab -> Redis : Заменить HASH; TTL 24 часа
-end
-Lab -> Mongo : organization: ID вуза, института и кафедры
-Mongo --> Lab : Названия института и вуза
-Lab -> Lab : build_student_hours: план = DISTINCT schedule × 2\nфакт = DISTINCT посещённые schedule × 2\nНевыбранный электив: is_enrolled=false, часы=0\nВсе специальные курсы у каждого студента
+Lab -> Neo : группа → кафедра ← курс → лекция;\nспециальность группы, состав и ELECTED
+Lab -> Neo : SCHEDULED в диапазоне дат
+Neo --> Lab : на студента и курс — число назначений\nи число отметок is_present
+Lab -> Redis : HGETALL по зачёткам всех студентов группы
+Redis --> Lab : личные карточки
+Lab -> Mongo : organization по ID кафедры группы
+Mongo --> Lab : ID и названия института и вуза
+Lab -> Lab : план и факт × 2 академических часа;\nнет назначений — 0 часов, студент остаётся в отчёте
 Lab --> GW : Полная группа; студенты → курсы → часы; steps
 GW --> User : JSON-отчёт и HTTP-статус
 note over Lab, Mongo

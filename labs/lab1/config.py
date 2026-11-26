@@ -12,4 +12,3 @@ REDIS_PORT = int(os.environ["REDIS_PORT"])
 REDIS_PASSWORD = os.environ["REDIS_PASSWORD"]
 
 LECTURE_TYPE = "Лекция"        # значение lecture.lecture_type (практики в отчёт не входят)
-PROFILE_TTL_SEC = 24 * 3600    # время жизни профиля, дочитанного в Redis из PG

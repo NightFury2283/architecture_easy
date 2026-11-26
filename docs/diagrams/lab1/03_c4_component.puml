@@ -11,61 +11,21 @@ System_Boundary(platform, "Система учебной аналитики") {
     Component(auth, "HTTP API и пользовательский JWT", "main.login / verify_jwt; FastAPI / PyJWT", "Логин и пароль; HS256; user JWT на 12 часов\nПроверка подписи, exp, iss, aud, sub, token_type")
     Component(router, "Маршрутизатор и service JWT", "main.forward / create_service_token; httpx", "Закрытый RSA-ключ; RS256, срок 60 секунд\nСохранение пути/query; отдельный Bearer для лабы")
   }
-  Container_Boundary(l1, "ЛР1 — labs/lab1") {
-    Component(api, "Attendance API и сервисная авторизация", "main.attendance_report / verify_service_token", "Открытый RSA-ключ; проверка RS256 и назначения\nterm, period_start, period_end, limit")
-    Component(report, "Формирование отчёта", "main.rank_students / build_student", "Поиск → расписание → посещения → рейтинг\nDTO из schemas.py; counts только за период")
-    Component(adapters, "Адаптеры хранилищ", "storage.py", "Параметризованные SQL и Cypher; ES match_phrase\nRedis pipeline, восстановление карточек из PG")
-  }
-  Container_Boundary(g, "Генератор — generator; ручной CLI") {
-    Component(dataset, "Генерация набора", "generate.py / dataset.build_dataset", "seed 42; 2000 студентов; расписание и attendance\nBOOLEAN специальной дисциплины + кафедра")
-    Component(loaders, "Загрузчики пяти хранилищ", "loaders.py", "Один исходный набор; согласованные UUID\nПерезапись данных только при ручном запуске")
-  }
-  Container_Boundary(l2, "ЛР2 — labs/lab2") {
-    Component(capacity, "Capacity API и расчёт", "main.classroom_capacity / summarize_audience", "RS256; semester, enrollment_year\nУникальные слушатели и максимум мест")
-    Component(cap_stores, "Адаптеры хранилищ ЛР2", "storage.py", "PostgreSQL: курсы, BOOLEAN, год набора\nNeo4j: слушатели; MongoDB: организация")
-  }
-  Container_Boundary(l3, "ЛР3 — labs/lab3") {
-    Component(hours, "Hours API и расчёт", "main.group_hours_report / build_student_hours", "RS256; группа, необязательные даты\nВсе студенты; план/посещения × 2; нули")
-    Component(hours_stores, "Адаптеры хранилищ ЛР3", "storage.py", "PG: спецлекции кафедры, attendance\nNeo4j: состав/ELECTED и расписание отдельно\nRedis: профили; MongoDB: организация")
-  }
-  ContainerDb(es, "Elasticsearch", "Материалы: текст → lecture_id")
-  ContainerDb(pg, "PostgreSQL", "Исходные данные, attendance, партиции")
-  ContainerDb(neo, "Neo4j", "Группы, расписание, студенты, ELECTED")
-  ContainerDb(redis, "Redis", "Карточки студентов по зачётке")
-  ContainerDb(mongo, "MongoDB", "Иерархия вуза и материалы")
+  Container(l1, "ЛР1 · посещаемость", "FastAPI", "Рейтинг студентов по термину")
+  Container(l2, "ЛР2 · вместимость", "FastAPI", "Места для отдельного проведения")
+  Container(l3, "ЛР3 · часы группы", "FastAPI", "План и посещения спецдисциплин")
+  Container(gen, "Generator", "Python CLI", "Загрузка учебного набора")
+  ContainerDb(stores, "Хранилища учебной аналитики", "PostgreSQL, Neo4j, Redis, MongoDB, Elasticsearch")
 }
-Rel(user, auth, "Логин / отчёт / user JWT", "HTTP")
-Rel_R(auth, router, "Проверенный запрос")
-Rel(router, api, "Параметры + service JWT", "HTTP, RS256")
-Rel(router, capacity, "Запрос + service JWT", "HTTP, RS256")
-Rel(router, hours, "Запрос + service JWT", "HTTP, RS256")
-Rel(api, report, "Проверенные параметры")
-Rel(report, adapters, "Шаги выборки")
-Rel(dataset, loaders, "Набор в памяти")
-Rel(adapters, es, "1. Поиск")
-Rel(adapters, pg, "2, 4. Группы, специальности, кафедры; курсы, посещения; промахи")
-Rel(adapters, neo, "3. Занятия и студенты")
-Rel(adapters, redis, "5. Карточки")
-Rel(capacity, cap_stores, "Выборка и обогащение")
-Rel(cap_stores, pg, "Кандидаты и кафедра занятия")
-Rel(cap_stores, neo, "Расписание, состав, ELECTED")
-Rel(cap_stores, mongo, "Институт и вуз")
-Rel(hours, hours_stores, "План, посещения, полные карточки")
-Rel(hours_stores, pg, "Группа, спецлекции, посещения; промахи")
-Rel(hours_stores, neo, "Состав / ELECTED; расписание за период")
-Rel(hours_stores, redis, "Карточки; восстановление с TTL")
-Rel(hours_stores, mongo, "Институт и вуз")
-Rel(loaders, es, "Индекс")
-Rel(loaders, pg, "Исходные записи")
-Rel(loaders, neo, "Граф")
-Rel(loaders, redis, "Карточки")
-Rel(loaders, mongo, "Документы")
-Lay_R(es, pg)
-Lay_R(pg, neo)
-Lay_R(neo, redis)
-Lay_R(redis, mongo)
-dataset -[hidden]right-> api
-api -[hidden]right-> capacity
-capacity -[hidden]right-> hours
+Rel(user, auth, "Логин или запрос с user JWT", "HTTP")
+Rel(auth, router, "Проверенный запрос")
+Rel(router, l1, "service JWT", "HTTP")
+Rel(router, l2, "service JWT", "HTTP")
+Rel(router, l3, "service JWT", "HTTP")
+Rel(user, gen, "Запуск", "CLI")
+Rel(gen, stores, "Записывает данные")
+Rel(l1, stores, "ES → Neo4j → PG → Redis")
+Rel(l2, stores, "Neo4j → PG")
+Rel(l3, stores, "Neo4j → Redis → MongoDB")
 SHOW_LEGEND()
 @enduml
