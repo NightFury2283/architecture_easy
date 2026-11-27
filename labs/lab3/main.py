@@ -78,17 +78,50 @@ def group_hours_report(
         log.info("%s | %s | %s", store, action, result)
 
     try:
+        #Neo4j
+
+        #получаем группу, курсы, студентов и 
+        # количество назначенных и посещённых лекций 
+        # по каждому студенту и курсу
+
+        #пример
+
+        #region
+#         group = {
+#     "group_id": "g1",
+#     "group_name": "БСБО-01-23",
+#     "department_id": "d1",
+#     "specialty_id": "sp1",
+#     "student_count": 2,
+# }
+# courses = [
+#     {"course_id": "c1", "course_name": "Базы данных", "is_elective": False},
+#     {"course_id": "c2", "course_name": "Машинное обучение", "is_elective": True},
+# ]
+# students = [
+#     {"id": "st1", "card": "23Б1000", "elected_course_ids": ["c2"]},
+#     {"id": "st2", "card": "23Б1001", "elected_course_ids": []},
+# ]
+# hours = {
+#     ("st1", "c1"): (8, 5),
+#     ("st1", "c2"): (6, 4),
+#     ("st2", "c1"): (8, 7),
+# }
+        #endregion
         plan = storage.find_group_plan(group_name, period_start, period_end)
         if plan is None:
             raise HTTPException(404, "Группа не найдена")
         group, courses, students, hours = plan
         note("Neo4j", "Общая кафедра курса и группы; состав, назначения и отметки за период",
              f"студентов: {len(students)}, специальных курсов: {len(courses)}")
+        #redis
         profiles = storage.load_profiles([s["card"] for s in students])
         note("Redis", "Карточки всех студентов группы по зачёткам", f"карточек: {len(profiles)}")
+        #mongo db
         hierarchy = storage.find_hierarchy(group["department_id"])
         note("MongoDB", "Институт и университет по кафедре группы", hierarchy["university_name"])
 
+        #составляем финальный отчёт
         rows = []
         for student in students:
             profile = profiles[student["card"]]

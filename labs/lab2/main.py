@@ -66,7 +66,34 @@ def classroom_capacity(
                               courses=list(courses), steps=steps)
 
     try:
+        #ищет лекции требующие оборудования - lecture.requires_equipment
+
+        #ищем по заданному семестру и году слушателей
+
+        #пример
+
+    #region
+    #         [
+    #     {
+    #         "lecture_id": "l1",
+    #         "course_id": "c1",
+    #         "group_id": "g1",
+    #         "schedule_id": "s1",
+    #         "student_ids": ["st1", "st2"],
+    #         "is_special": True,
+    #     },
+    #     {
+    #         "lecture_id": "l1",
+    #         "course_id": "c1",
+    #         "group_id": "g2",
+    #         "schedule_id": "s2",
+    #         "student_ids": ["st3", "st4", "st5"],
+    #         "is_special": True,
+    #     },
+    # ]
+    #endregion
         blocks = storage.find_audience(semester, enrollment_year)
+        #объединяем группы по теме лекции и считаем объём аудитории
         audience = summarize_audience(blocks)
         note("Neo4j", "Назначения по семестру, году набора и оборудованию",
              f"проведений: {len(blocks)}, занятий программы: {len(audience)}")
@@ -75,9 +102,16 @@ def classroom_capacity(
 
         course_ids = {b["course_id"] for b in blocks}
         group_ids = {b["group_id"] for b in blocks}
+
+        #собираем Список с названием курса, семестром и данными специальности
         courses = storage.find_courses(sorted(course_ids))
+
+        #Список с темой, типом занятия, оборудованием и названиями кафедры, института и вуза
         lectures = storage.find_lectures(sorted(audience))
+        #Список с названиями групп и годом набора
         group_by_id = {g["group_id"]: g for g in storage.find_groups(sorted(group_ids))}
+
+        #сверяем полученные данные между PostgreSQL и Neo4j
         if ({c["course_id"] for c in courses} != course_ids or set(group_by_id) != group_ids or
                 {l["lecture_id"] for l in lectures} != set(audience) or
                 any(l["course_id"] != audience[l["lecture_id"]]["course_id"] for l in lectures)):
@@ -93,6 +127,14 @@ def classroom_capacity(
                 if lecture["course_id"] != course["course_id"] or lecture["lecture_id"] not in audience:
                     continue
                 stats = audience[lecture["lecture_id"]]
+                #region
+    #             [
+    # {"group_id": "g1", "group_name": "БСБО-01-23", "enrollment_year": 2023,
+    #  "listeners_count": 2, "scheduled_classes_count": 2, "is_special_discipline": True},
+    # {"group_id": "g2", "group_name": "БСБО-02-23", "enrollment_year": 2023,
+    #  "listeners_count": 3, "scheduled_classes_count": 1, "is_special_discipline": True},
+    #             ]
+    #endregion
                 group_reports = [GroupAudience(
                     group_id=gid, group_name=group_by_id[gid]["group_name"],
                     enrollment_year=group_by_id[gid]["enrollment_year"],

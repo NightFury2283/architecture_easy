@@ -95,14 +95,26 @@ def attendance_report(
                               matched_courses=list(courses), students=list(students), steps=steps)
 
     try:
-        #ищем по термину в Elastic id лекций с термином
+        #ищем по термину в Elastic id занятий
         lecture_ids = storage.search_lecture_ids(term)
         note("Elasticsearch", "match_phrase по lecture_materials.content_text",
              f"занятий с термином: {len(lecture_ids)}")
         if not lecture_ids:
             return report()
 
-        # Один блок соответствует группе и курсу. У каждого слушателя свой список назначений.
+        #Neo4j
+        # Возвращает блоки группа и студентов у которых данная лекция (по термину)
+
+    #region
+    # {
+    #   "group_id": "group-1",
+    #   "course_id": "course-1",
+    #   "students": [
+    #     {"id": "student-1", "card": "23Б1000", "planned": ["s1", "s2"], "lectures": ["l1", "l2"]},
+    #     {"id": "student-2", "card": "23Б1001", "planned": ["s1"], "lectures": ["l1"]}
+    #   ]
+    # }
+    #endregion
         blocks = storage.find_group_schedules(lecture_ids, period_start, period_end)
         listeners = [st for b in blocks for st in b["students"]]
         schedule_ids = sorted({sid for st in listeners for sid in st["planned"]})
@@ -112,15 +124,37 @@ def attendance_report(
         if not blocks:
             return report()
 
+        #достаём группы, курсы
         groups = storage.find_groups(sorted({b["group_id"] for b in blocks}))
         courses = [CourseMatch(**c) for c in storage.find_courses(period_lectures)]
         if any(b["group_id"] not in groups for b in blocks) or sum(c.lectures_count for c in courses) != len(period_lectures):
             raise storage.InconsistentDataError("Группы или лекции графа отсутствуют в PostgreSQL")
+
+        #PostgreSQL
+
+        #посещения каждого студента (студент : лекции которые посетил)
         present = storage.find_present(schedule_ids, period_start, period_end)
+
+        #для каждого студента записываем сколько было занятий, сколько посетил
+        #и процент посещений
+
+        #region
+    #     [
+    # {
+    #     "student_id": "student-1",
+    #     "card": "23Б1000",
+    #     "group_id": "group-1",
+    #     "planned": 3,
+    #     "attended": 2,
+    #     "percent": 66.67,
+    # }
+    #     ]
+    #endregion
         top = rank_students(blocks, present)[:limit]
         note("PostgreSQL", "Группы, названия курсов и фактические посещения из attendance",
              f"студентов в рейтинге: {len(top)}")
 
+        #получаем данные студентов
         profiles = storage.load_profiles([row["card"] for row in top])
         note("Redis", "Карточки выбранных студентов по зачётке", f"карточек: {len(profiles)}")
         for row in top:
