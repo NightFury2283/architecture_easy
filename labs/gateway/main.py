@@ -115,9 +115,7 @@ async def lab2_classroom_capacity(
          dependencies=[Depends(verify_jwt)])
 async def lab3_group_hours_report(
         request: Request,
-        group_name: str = Query(..., min_length=1, description="Точное название группы", examples=["БСБО-01-23"]),
-        period_start: date | None = Query(None, description="Нижняя граница периода, включительно"),
-        period_end: date | None = Query(None, description="Верхняя граница периода, включительно")):
+        group_name: str = Query(..., min_length=1, description="Точное название группы", examples=["БСБО-01-23"])):
     return await forward(LAB3_URL, request, "lab3-service")
 
 

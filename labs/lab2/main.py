@@ -1,9 +1,8 @@
 """ЛР2: аудитории для назначенных занятий, требующих технических средств."""
 import logging
 
-import jwt
 from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from service_auth import service_token_verifier
 
 import config
 import storage
@@ -12,22 +11,7 @@ from schemas import CourseAudience, GroupAudience, LectureAudience, ReportRespon
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("lab2")
 app = FastAPI(title="Лабораторная работа №2", version="1.0.0")
-service_bearer = HTTPBearer(auto_error=False)
-
-
-def verify_service_token(credentials: HTTPAuthorizationCredentials | None = Depends(service_bearer)) -> dict:
-    try:
-        if credentials is None:
-            raise jwt.InvalidTokenError("Отсутствует Bearer")
-        claims = jwt.decode(credentials.credentials, config.SERVICE_PUBLIC_KEY,
-                            algorithms=["RS256"], issuer="api-gateway", audience="lab2-service",
-                            options={"require": ["sub", "iss", "aud", "iat", "exp", "token_type"]})
-        if claims["token_type"] != "service" or claims["sub"] != "api-gateway":
-            raise jwt.InvalidTokenError("Неверное назначение сервисного токена")
-        return claims
-    except jwt.InvalidTokenError as exc:
-        raise HTTPException(401, "Невалидный или просроченный сервисный JWT",
-                            headers={"WWW-Authenticate": "Bearer"}) from exc
+verify_service_token = service_token_verifier(config.SERVICE_PUBLIC_KEY, "lab2-service")
 
 
 def summarize_audience(blocks: list[dict]) -> dict[str, dict]:

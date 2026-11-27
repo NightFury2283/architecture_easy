@@ -1,10 +1,8 @@
 """ЛР3: плановые и посещённые часы специальных дисциплин для всех студентов группы."""
 import logging
-from datetime import date
 
-import jwt
 from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from service_auth import service_token_verifier
 
 import config
 import storage
@@ -13,22 +11,7 @@ from schemas import CourseHours, GroupInfo, ReportResponse, Step, StudentHours
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("lab3")
 app = FastAPI(title="Лабораторная работа №3", version="1.0.0")
-service_bearer = HTTPBearer(auto_error=False)
-
-
-def verify_service_token(credentials: HTTPAuthorizationCredentials | None = Depends(service_bearer)) -> dict:
-    try:
-        if credentials is None:
-            raise jwt.InvalidTokenError("Отсутствует Bearer")
-        claims = jwt.decode(credentials.credentials, config.SERVICE_PUBLIC_KEY,
-                            algorithms=["RS256"], issuer="api-gateway", audience="lab3-service",
-                            options={"require": ["sub", "iss", "aud", "iat", "exp", "token_type"]})
-        if claims["token_type"] != "service" or claims["sub"] != "api-gateway":
-            raise jwt.InvalidTokenError("Неверное назначение сервисного токена")
-        return claims
-    except jwt.InvalidTokenError as exc:
-        raise HTTPException(401, "Невалидный или просроченный сервисный JWT",
-                            headers={"WWW-Authenticate": "Bearer"}) from exc
+verify_service_token = service_token_verifier(config.SERVICE_PUBLIC_KEY, "lab3-service")
 
 
 def build_student_hours(student: dict, profile: dict, courses: list[dict],
@@ -63,14 +46,10 @@ def build_student_hours(student: dict, profile: dict, courses: list[dict],
          dependencies=[Depends(verify_service_token)],
          summary="Плановые и посещённые часы специальных дисциплин для студентов группы")
 def group_hours_report(
-        group_name: str = Query(..., min_length=1, description="Точное название группы", examples=["БСБО-01-23"]),
-        period_start: date | None = Query(None, description="Необязательная нижняя граница, включительно"),
-        period_end: date | None = Query(None, description="Необязательная верхняя граница, включительно")):
+        group_name: str = Query(..., min_length=1, description="Точное название группы", examples=["БСБО-01-23"])):
     group_name = group_name.strip()
     if not group_name:
         raise HTTPException(400, "Название группы не может состоять только из пробелов")
-    if period_start is not None and period_end is not None and period_start > period_end:
-        raise HTTPException(400, "period_start не может быть позже period_end")
     steps: list[Step] = []
 
     def note(store: str, action: str, result: str) -> None:
@@ -108,11 +87,11 @@ def group_hours_report(
 #     ("st2", "c1"): (8, 7),
 # }
         #endregion
-        plan = storage.find_group_plan(group_name, period_start, period_end)
+        plan = storage.find_group_plan(group_name)
         if plan is None:
             raise HTTPException(404, "Группа не найдена")
         group, courses, students, hours = plan
-        note("Neo4j", "Общая кафедра курса и группы; состав, назначения и отметки за период",
+        note("Neo4j", "Общая кафедра курса и группы; состав, назначения и отметки",
              f"студентов: {len(students)}, специальных курсов: {len(courses)}")
         #redis
         profiles = storage.load_profiles([s["card"] for s in students])
@@ -133,8 +112,8 @@ def group_hours_report(
         note("Lab3", "одна лекция = два академических часа; сборка строк всех студентов и курсов",
              f"студентов: {len(rows)}, плановых часов: {sum(s.total_planned_hours for s in rows)}, "
              f"посещённых часов: {sum(s.total_attended_hours for s in rows)}")
-        return ReportResponse(group=GroupInfo(**group, **hierarchy), period_start=period_start,
-                              period_end=period_end, academic_hours_per_lecture=config.ACADEMIC_HOURS_PER_LECTURE,
+        return ReportResponse(group=GroupInfo(**group, **hierarchy),
+                              academic_hours_per_lecture=config.ACADEMIC_HOURS_PER_LECTURE,
                               students=rows, steps=steps)
     except storage.STORE_ERRORS as exc:
         log.exception("Ошибка или несогласованность хранилища")

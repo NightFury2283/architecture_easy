@@ -49,13 +49,12 @@ HOURS_CYPHER = """
 MATCH (:StudentGroup {pg_id:$group_id})<-[:MEMBER_OF]-(st:Student)-[r:SCHEDULED]->(l:Lecture)
       <-[:HAS_LECTURE]-(c:Course)
 WHERE c.pg_id IN $course_ids AND l.type=$lecture_type
-  AND ($start IS NULL OR r.date >= $start) AND ($end IS NULL OR r.date <= $end)
 RETURN st.pg_id AS student_id, c.pg_id AS course_id, count(r) AS planned,
        sum(CASE WHEN r.is_present THEN 1 ELSE 0 END) AS attended
 """
 
 
-def find_group_plan(name, start, end):
+def find_group_plan(name):
     with _neo4j.session() as session:
         group_record = session.run(GROUP_CYPHER, name=name).single()
         if group_record is None:
@@ -65,7 +64,7 @@ def find_group_plan(name, start, end):
         courses = session.run(COURSES_CYPHER, group_id=gid, lecture_type=config.LECTURE_TYPE).data()
         students = session.run(STUDENTS_CYPHER, group_id=gid).data()
         counts = session.run(HOURS_CYPHER, group_id=gid, course_ids=[c["course_id"] for c in courses],
-                             lecture_type=config.LECTURE_TYPE, start=start, end=end)
+                             lecture_type=config.LECTURE_TYPE)
         hours = {(r["student_id"], r["course_id"]): (r["planned"], r["attended"]) for r in counts}
     group["student_count"] = len(students)
     return group, courses, students, hours

@@ -1,6 +1,9 @@
 services:
   lab1-service:
-    build: ./lab1
+    build:
+      context: ./lab1
+      additional_contexts:
+        shared: ./shared
     container_name: practice01-lab1
     restart: unless-stopped
     environment:
@@ -31,7 +34,10 @@ services:
       retries: 5
 
   lab2-service:
-    build: ./lab2
+    build:
+      context: ./lab2
+      additional_contexts:
+        shared: ./shared
     container_name: practice01-lab2
     restart: unless-stopped
     environment:
@@ -54,7 +60,10 @@ services:
       retries: 5
 
   lab3-service:
-    build: ./lab3
+    build:
+      context: ./lab3
+      additional_contexts:
+        shared: ./shared
     container_name: practice01-lab3
     restart: unless-stopped
     environment:

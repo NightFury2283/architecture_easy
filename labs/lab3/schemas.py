@@ -59,8 +59,6 @@ class StudentHours(BaseModel):
 
 class ReportResponse(BaseModel):
     group: GroupInfo
-    period_start: date | None = None
-    period_end: date | None = None
     academic_hours_per_lecture: int = 2
     students: list[StudentHours]
     steps: list[Step]

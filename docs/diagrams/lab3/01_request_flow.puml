@@ -11,13 +11,13 @@ database "Neo4j" as Neo
 database "Redis" as Redis
 database "MongoDB" as Mongo
 autonumber
-User -> GW : GET /api/v1/labs/lab3/group-hours-report\ngroup_name=БСБО-01-23; даты необязательны\nBearer: пользовательский JWT
+User -> GW : GET /api/v1/labs/lab3/group-hours-report\ngroup_name=БСБО-01-23\nBearer: пользовательский JWT
 GW -> GW : verify_jwt: HS256, срок, назначение user
 GW -> GW : create_service_token('lab3-service')\nRS256, закрытый ключ, срок 60 с
 GW -> Lab : Те же параметры; Bearer: service JWT
-Lab -> Lab : verify_service_token: открытый ключ\naud=lab3-service; проверка группы и дат
+Lab -> Lab : verify_service_token: открытый ключ\naud=lab3-service; проверка группы
 Lab -> Neo : группа → кафедра ← курс → лекция;\nспециальность группы, состав и ELECTED
-Lab -> Neo : SCHEDULED в диапазоне дат
+Lab -> Neo : SCHEDULED за всё расписание
 Neo --> Lab : на студента и курс — число назначений\nи число отметок is_present
 Lab -> Redis : HGETALL по зачёткам всех студентов группы
 Redis --> Lab : личные карточки
@@ -27,8 +27,7 @@ Lab -> Lab : план и факт × 2 академических часа;\nн�
 Lab --> GW : Полная группа; студенты → курсы → часы; steps
 GW --> User : JSON-отчёт и HTTP-статус
 note over Lab, Mongo
-  Неизвестная группа → 404; обратные даты / пробелы → 400.
-  Пустой период → 200, все студенты с нулевыми часами.
+  Неизвестная группа → 404; пробелы → 400.
   Ошибка зависимости / несогласованность → 503.
   План берётся из расписания, а не из course.total_hours.
 end note

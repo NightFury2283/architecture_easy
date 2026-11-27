@@ -2,9 +2,8 @@ import logging
 from datetime import date
 from fractions import Fraction
 
-import jwt
 from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from service_auth import service_token_verifier
 
 import config
 import storage
@@ -16,23 +15,7 @@ log = logging.getLogger("lab1")
 
 #приложение
 app = FastAPI(title="Лабораторная работа №1", version="1.0.0")
-service_bearer = HTTPBearer(auto_error=False)
-
-# повторная защита (Защита в глубину)
-def verify_service_token(credentials: HTTPAuthorizationCredentials | None = Depends(service_bearer)) -> dict:
-    """Только сервисный RS256 JWT от Gateway с назначением lab1-service."""
-    try:
-        if credentials is None:
-            raise jwt.InvalidTokenError("Отсутствует Bearer")
-        claims = jwt.decode(credentials.credentials, config.SERVICE_PUBLIC_KEY,
-                            algorithms=["RS256"], issuer="api-gateway", audience="lab1-service",
-                            options={"require": ["sub", "iss", "aud", "iat", "exp", "token_type"]})
-        if claims["token_type"] != "service" or claims["sub"] != "api-gateway":
-            raise jwt.InvalidTokenError("Неверное назначение сервисного токена")
-        return claims
-    except jwt.InvalidTokenError as exc:
-        raise HTTPException(401, "Невалидный или просроченный сервисный JWT",
-                            headers={"WWW-Authenticate": "Bearer"}) from exc
+verify_service_token = service_token_verifier(config.SERVICE_PUBLIC_KEY, "lab1-service")
 
 
 def rank_students(blocks: list[dict], present: dict[str, set[str]]) -> list[dict]:
