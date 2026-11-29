@@ -50,6 +50,8 @@ def classroom_capacity(
                               courses=list(courses), steps=steps)
 
     try:
+        #Neo4j
+
         #ищет лекции требующие оборудования - lecture.requires_equipment
 
         #ищем по заданному семестру и году слушателей

@@ -66,7 +66,7 @@ def group_hours_report(
         #пример
 
         #region
-#         group = {
+#group = {
 #     "group_id": "g1",
 #     "group_name": "БСБО-01-23",
 #     "department_id": "d1",

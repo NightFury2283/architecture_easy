@@ -1,6 +1,5 @@
 import logging
 from datetime import date
-from fractions import Fraction
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from service_auth import service_token_verifier
@@ -16,23 +15,6 @@ log = logging.getLogger("lab1")
 #приложение
 app = FastAPI(title="Лабораторная работа №1", version="1.0.0")
 verify_service_token = service_token_verifier(config.SERVICE_PUBLIC_KEY, "lab1-service")
-
-
-def rank_students(blocks: list[dict], present: dict[str, set[str]]) -> list[dict]:
-    students = {}
-    for block in blocks:
-        for st in block["students"]:
-            row = students.setdefault(st["id"], {"student_id": st["id"], "card": st["card"],
-                                                 "group_id": block["group_id"], "schedules": set()})
-            row["schedules"].update(st["planned"])
-    for row in students.values():
-        planned = row.pop("schedules")
-        row["planned"] = len(planned)
-        # Считаем отметки только на собственных назначениях студента.
-        row["attended"] = len(planned.intersection(present.get(row["student_id"], ())))
-        row["percent"] = round(100 * row["attended"] / row["planned"], 2)
-    return sorted(students.values(), key=lambda r: (
-        Fraction(r["attended"], r["planned"]), -r["planned"], r["student_id"]))
 
 
 # сборка всех полученных данных для ответа пользователю
@@ -113,28 +95,17 @@ def attendance_report(
         if any(b["group_id"] not in groups for b in blocks) or sum(c.lectures_count for c in courses) != len(period_lectures):
             raise storage.InconsistentDataError("Группы или лекции графа отсутствуют в PostgreSQL")
 
-        #PostgreSQL
-
-        #посещения каждого студента (студент : лекции которые посетил)
-        present = storage.find_present(schedule_ids, period_start, period_end)
-
-        #для каждого студента записываем сколько было занятий, сколько посетил
-        #и процент посещений
+        # PostgreSQL считает назначения, явки и проценты и применяет limit.
+        top = storage.find_present(blocks, period_start, period_end, limit)
 
         #region
-    #     [
-    # {
-    #     "student_id": "student-1",
-    #     "card": "23Б1000",
-    #     "group_id": "group-1",
-    #     "planned": 3,
-    #     "attended": 2,
-    #     "percent": 66.67,
-    # }
-    #     ]
+    # | `student_id` | `card` | `group_id` |planned|attended|percent|
+
+    # | `student-2` | `23Б1001` | `group-1` | 4 | 0 | 0.00 |
+    # | `student-3` | `23Б1002` | `group-1` | 4 | 2 | 50.00 |
+    # | `student-1` | `23Б1000` | `group-1` | 3 | 2 | 66.67 |
     #endregion
-        top = rank_students(blocks, present)[:limit]
-        note("PostgreSQL", "Группы, названия курсов и фактические посещения из attendance",
+        note("PostgreSQL", "Группы, курсы и рейтинг по проценту посещения из attendance",
              f"студентов в рейтинге: {len(top)}")
 
         #получаем данные студентов

@@ -8,7 +8,7 @@ import redis
 from elasticsearch import ApiError, Elasticsearch, TransportError
 from neo4j import GraphDatabase
 from neo4j.exceptions import DriverError, Neo4jError
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import Json, RealDictCursor
 from redis.exceptions import RedisError
 
 import config
@@ -54,12 +54,29 @@ RETURN g.pg_id AS group_id, c.pg_id AS course_id,
 """
 
 ATTENDANCE_SQL = """
-SELECT student_id::text, array_agg(schedule_id::text) AS present
-FROM attendance WHERE schedule_id = ANY(%(schedule_ids)s::uuid[]) AND is_present
-  AND week_start_date BETWEEN %(first_week)s AND %(last_week)s
-GROUP BY student_id
+WITH totals AS (
+    SELECT p.student_id, p.card, p.group_id,
+           COUNT(DISTINCT s.schedule_id) AS planned,
+           COUNT(DISTINCT a.schedule_id) AS attended
+    FROM jsonb_to_recordset(%(assignments)s::jsonb) 
+         AS p(student_id uuid, card text, group_id uuid, schedule_ids uuid[])
+    CROSS JOIN LATERAL unnest(p.schedule_ids) AS s(schedule_id)
+    LEFT JOIN attendance a
+           ON a.student_id = p.student_id AND a.schedule_id = s.schedule_id
+          AND a.is_present
+          AND a.week_start_date BETWEEN %(first_week)s AND %(last_week)s
+    GROUP BY p.student_id, p.card, p.group_id
+)
+SELECT student_id::text, card, group_id::text, planned, attended,
+       ROUND(100.0 * attended / planned, 2) AS percent
+FROM totals
+ORDER BY attended::numeric / planned, planned DESC, student_id
+LIMIT %(limit)s
 """
 
+
+#jsonb_to_recordset() превращает каждый объект входного JSON
+#  в строку, с которой можно работать в SQL.
 
 def _pg_query(sql: str, params: dict) -> list[dict]:
     with closing(psycopg2.connect(config.PG_DSN)) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -91,11 +108,19 @@ def find_group_schedules(lecture_ids: list[str],
         return [record.data() for record in records]
 
 
-def find_present(schedule_ids: list[str], start: date, end: date) -> dict[str, set[str]]:
-    rows = _pg_query(ATTENDANCE_SQL, {"schedule_ids": schedule_ids,
-                     "first_week": start - timedelta(days=start.weekday()),
-                     "last_week": end - timedelta(days=end.weekday())})
-    return {r["student_id"]: set(r["present"]) for r in rows}
+def find_present(blocks: list[dict], start: date, end: date, limit: int = 10) -> list[dict]:
+    """PostgreSQL: сопоставляет назначения с явками и возвращает рейтинг с лимитом."""
+    assignments = [
+        {"student_id": student["id"], "card": student["card"],
+         "group_id": block["group_id"], "schedule_ids": student["planned"]}
+        for block in blocks for student in block["students"]
+    ]
+    return _pg_query(ATTENDANCE_SQL, {
+        "assignments": Json(assignments),
+        "first_week": start - timedelta(days=start.weekday()),
+        "last_week": end - timedelta(days=end.weekday()),
+        "limit": limit,
+    })
 
 
 def load_profiles(cards: list[str]) -> dict[str, dict]:
