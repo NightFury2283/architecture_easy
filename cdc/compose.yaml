@@ -11,6 +11,7 @@ services:
       - pg:/var/lib/postgresql/data
       - ../postgresql/init-scripts/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./postgres/02_cdc.sql:/docker-entrypoint-initdb.d/02_cdc.sql:ro
+      - ./postgres/03_views.sql:/docker-entrypoint-initdb.d/03_views.sql:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "admin", "-d", "practice_db"]
       interval: 5s
@@ -48,6 +49,12 @@ services:
       SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: broker:9092
   kafka-connect:
     build: ./connect
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8083/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
     depends_on: [broker, schema-registry]
     ports: ["127.0.0.1:18083:8083"]
     environment:
@@ -100,6 +107,55 @@ services:
       interval: 5s
       timeout: 5s
       retries: 60
+  neo4j:
+    image: neo4j:5.26-community
+    environment:
+      NEO4J_AUTH: neo4j/mysecretpassword
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+      NEO4J_server_bolt_advertised__address: localhost:17687
+    ports: ["127.0.0.1:17474:7474", "127.0.0.1:17687:7687"]
+    volumes: [graph:/data]
+    healthcheck:
+      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "mysecretpassword", "RETURN 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 30
+  mongodb:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: secret
+    volumes: [documents:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+  lab1-service:
+    extends: {file: ../labs/docker-compose.yml, service: lab1-service}
+    container_name: cdc-lab1-service
+    profiles: [reports]
+  lab2-service:
+    extends: {file: ../labs/docker-compose.yml, service: lab2-service}
+    container_name: cdc-lab2-service
+    profiles: [reports]
+  lab3-service:
+    extends: {file: ../labs/docker-compose.yml, service: lab3-service}
+    container_name: cdc-lab3-service
+    profiles: [reports]
+  api-gateway:
+    extends: {file: ../labs/docker-compose.yml, service: api-gateway}
+    depends_on:
+      lab1-service: {condition: service_healthy}
+      lab2-service: {condition: service_healthy}
+      lab3-service: {condition: service_healthy}
+    container_name: cdc-api-gateway
+    profiles: [reports]
+    ports: !override ["127.0.0.1:18000:8000"]
+secrets:
+  service_private_key: {file: ../labs/secrets/service_private.pem}
+  service_public_key: {file: ../labs/secrets/service_public.pem}
 volumes:
   pg: {}
   zk-data: {}
@@ -107,3 +163,5 @@ volumes:
   kafka: {}
   cache: {}
   search: {}
+  graph: {}
+  documents: {}

@@ -46,5 +46,63 @@ def lab4():
         "connect.redis.kcql": "SELECT * FROM `practice.public.student` PK student_card_number"})
 
 
-if __name__ == '__main__':
-    lab4()
+NODES = {
+    "department": ("Department", "name"),
+    "specialty": ("Specialty", "name code degree_level duration_years"),
+    "student_group": ("StudentGroup", "name enrollment_year curator"),
+    "student": ("Student", "last_name student_card_number"),
+    "lecture_course": ("Course", "name semester is_elective total_hours"),
+    "lecture": ("Lecture", "title type:lecture_type requires_equipment")}
+# source label/column, relationship, destination label/column
+EDGES = {
+    "student": [("Student","id","MEMBER_OF","StudentGroup","group_id"), ("Student","id","BELONGS_TO","Department","department_id")],
+    "student_group": [("StudentGroup","id","STUDIES","Specialty","specialty_id"), ("StudentGroup","id","BELONGS_TO","Department","department_id")],
+    "lecture_course": [("Course","id","BELONGS_TO","Department","department_id"), ("Specialty","specialty_id","HAS_COURSE","Course","id")],
+    "lecture": [("Course","course_id","HAS_LECTURE","Lecture","id")],
+    "department_specialty": [("Department","department_id","HAS_SPECIALTY","Specialty","specialty_id")],
+    "student_course": [("Student","student_id","ELECTED","Course","course_id")]}
+
+
+def graph_query(table):
+    parts = ["WITH __value AS e"]
+    for left, a, rel, right, b in EDGES.get(table, []):
+        parts.append(f"""CALL {{ WITH e MATCH (:{left} {{pg_id:e.before.{a}}})-[r:{rel}]->(:{right} {{pg_id:e.before.{b}}}) DELETE r }}
+        FOREACH (_ IN CASE WHEN e.op='d' THEN [] ELSE [1] END |
+            MERGE (a:{left} {{pg_id:e.after.{a}}}) MERGE (b:{right} {{pg_id:e.after.{b}}}) MERGE (a)-[:{rel}]->(b))
+        WITH e""")
+    if table in NODES:
+        label, fields = NODES[table]
+        props = []
+        for field in fields.split():
+            prop, source = (field.split(":") if ":" in field else (field, field))
+            props.append(f"n.{prop}=e.after.{source}")
+        parts.append(f"""CALL {{ WITH e MATCH (n:{label} {{pg_id:e.before.id}}) WHERE e.op='d' DETACH DELETE n }}
+        FOREACH (_ IN CASE WHEN e.op='d' THEN [] ELSE [1] END |
+          MERGE (n:{label} {{pg_id:e.after.id}}) SET {', '.join(props)})
+        WITH e""")
+    parts.append("""CALL { WITH e UNWIND e.schedule_ids AS id MATCH ()-[r:SCHEDULED {schedule_id:id}]->() DELETE r }
+    FOREACH (p IN e.plans | MERGE (s:Student {pg_id:p.student}) MERGE (l:Lecture {pg_id:p.lecture})
+      MERGE (s)-[r:SCHEDULED {schedule_id:p.schedule}]->(l) SET r.date=date(p.date), r.is_present=p.present)""")
+    return "\n".join(parts)
+
+
+def lab5():
+    tables = sorted(set(NODES) | set(EDGES) | {"schedule", "attendance"})
+    queries = {"neo4j.cypher.topic."+PREFIX+t: graph_query(t) for t in tables}
+    register("neo4j-graph", "org.neo4j.connectors.kafka.sink.Neo4jConnector", **queries, **{
+        "topics": ",".join(PREFIX+t for t in tables), "neo4j.uri": "bolt://neo4j:7687",
+        "neo4j.authentication.type": "BASIC", "neo4j.authentication.basic.username": "neo4j",
+        "neo4j.authentication.basic.password": "mysecretpassword", "transforms": "graph",
+        "transforms.graph.type": "practice.graph.GraphEvent"})
+    mongo = {"connection.uri":"mongodb://admin:secret@mongodb:27017/", "database":"university"}
+    for name, tables, handler in [
+            ("departments", ["department"], "com.mongodb.kafka.connect.sink.cdc.debezium.rdbms.postgres.PostgresHandler"),
+            ("organization", "university institute department specialty department_specialty student_group student".split(), "practice.mongo.Organization")]:
+        register("mongo-"+name, "com.mongodb.kafka.connect.MongoSinkConnector", **mongo, **{
+            "collection":name, "topics":",".join(PREFIX+t for t in tables), "change.data.capture.handler":handler})
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("lab", choices=["4", "5"])
+    (lab4 if parser.parse_args().lab == "4" else lab5)()
