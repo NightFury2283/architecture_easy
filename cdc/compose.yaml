@@ -1,0 +1,109 @@
+name: practice-cdc
+services:
+  postgres:
+    build: ./postgres
+    environment:
+      POSTGRES_DB: practice_db
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: secret
+    command: ["postgres", "-c", "config_file=/etc/postgresql/cdc.conf"]
+    volumes:
+      - pg:/var/lib/postgresql/data
+      - ../postgresql/init-scripts/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./postgres/02_cdc.sql:/docker-entrypoint-initdb.d/02_cdc.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "admin", "-d", "practice_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  generator:
+    build: ../generator
+    profiles: [seed]
+    command: ["--only", "pg"]
+    environment:
+      PG_LOADER_DSN: "host=postgres dbname=practice_db user=app_loader password=loader_pw"
+    depends_on:
+      postgres: {condition: service_healthy}
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.7.1
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+    volumes: [zk-data:/var/lib/zookeeper/data, zk-log:/var/lib/zookeeper/log]
+  broker:
+    image: confluentinc/cp-kafka:7.7.1
+    depends_on: [zookeeper]
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://broker:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    volumes: [kafka:/var/lib/kafka/data]
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.7.1
+    depends_on: [broker]
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: broker:9092
+  kafka-connect:
+    build: ./connect
+    depends_on: [broker, schema-registry]
+    ports: ["127.0.0.1:18083:8083"]
+    environment:
+      CONNECT_BOOTSTRAP_SERVERS: broker:9092
+      CONNECT_REST_ADVERTISED_HOST_NAME: kafka-connect
+      CONNECT_GROUP_ID: practice-connect
+      CONNECT_CONFIG_STORAGE_TOPIC: _connect-config
+      CONNECT_OFFSET_STORAGE_TOPIC: _connect-offset
+      CONNECT_STATUS_STORAGE_TOPIC: _connect-status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_KEY_CONVERTER: io.confluent.connect.avro.AvroConverter
+      CONNECT_VALUE_CONVERTER: io.confluent.connect.avro.AvroConverter
+      CONNECT_KEY_CONVERTER_SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      CONNECT_PLUGIN_PATH: /usr/share/java,/usr/share/confluent-hub-components,/opt/connect
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx1g
+      PGUSER: app_lab
+      PGPASSWORD: lab_pw
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    ports: ["127.0.0.1:18080:8080"]
+    depends_on: [broker]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: practice
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: broker:9092
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: connectors
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://kafka-connect:8083
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "mypassword", "--appendonly", "yes"]
+    volumes: [cache:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "mypassword", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  elasticsearch:
+    image: elasticsearch:7.17.26
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms400m -Xmx400m
+    ports: ["127.0.0.1:19200:9200"]
+    volumes: [search:/usr/share/elasticsearch/data]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9200"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+volumes:
+  pg: {}
+  zk-data: {}
+  zk-log: {}
+  kafka: {}
+  cache: {}
+  search: {}
