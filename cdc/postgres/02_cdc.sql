@@ -4,7 +4,6 @@ GRANT USAGE ON SCHEMA public TO cdc_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO cdc_reader;
 CREATE PUBLICATION pub FOR ALL TABLES;
 ALTER PUBLICATION pub SET (publish_via_partition_root = true);
--- Old card numbers, endpoints and foreign keys are needed for deletes and moves.
 DO $$
 DECLARE t text;
 BEGIN
@@ -12,7 +11,6 @@ BEGIN
     EXECUTE format('ALTER TABLE %I REPLICA IDENTITY FULL', t);
   END LOOP;
 END $$;
--- Physical partitions also log the previous values.
 DO $$
 DECLARE p regclass;
 BEGIN

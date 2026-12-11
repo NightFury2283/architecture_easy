@@ -1,4 +1,3 @@
-"""Run after the initial snapshot and registration. Only creates its own demo student."""
 import json
 import subprocess
 import time

@@ -1,3 +1,9 @@
+# Этот Dockerfile собирает образ Kafka Connect 
+# со всеми нужными коннекторами.
+#Он скачивает плагины Debezium, Elasticsearch, 
+#Redis, Neo4j и MongoDB, 
+#компилирует Java-обработчики и
+# добавляет всё это в готовый образ Kafka Connect.
 FROM eclipse-temurin:17-jdk-jammy AS plugins
 RUN apt-get update && apt-get install -y --no-install-recommends curl unzip && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
@@ -13,6 +19,7 @@ RUN mkdir -p /plugins/redis /plugins/mongo /plugins/neo4j /plugins/transform /pl
     curl -fsSL --retry 4 "$MAVEN/org/apache/kafka/connect-api/3.7.1/connect-api-3.7.1.jar" -o connect.jar && \
     curl -fsSL --retry 4 "$MAVEN/org/apache/kafka/kafka-clients/3.7.1/kafka-clients-3.7.1.jar" -o clients.jar
 COPY src/ src/
+#компиляция java кода
 RUN mkdir -p classes && javac --release 17 -cp 'connect.jar:clients.jar:/plugins/redis/*:/plugins/mongo/*' -d classes src/*.java && \
     jar cf /plugins/redis/cards.jar -C classes practice/cards && \
     jar cf /plugins/mongo/hierarchy.jar -C classes practice/mongo && \

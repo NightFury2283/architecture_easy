@@ -1,0 +1,70 @@
+@startuml 01_cdc_architecture
+left to right direction
+title Учебная аналитика — итоговая архитектура ЛР4–5
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam roundcorner 10
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #245B91
+skinparam nodesep 45
+skinparam ranksep 45
+
+rectangle "Генератор\ngenerate.py --only pg\nРучной запуск" as generator #FFF1D6
+database "PostgreSQL / practice_db\n13 прикладных таблиц\npub / practice_slot / pgoutput\nПредставления cdc.*" as pg #E6F0FA
+component "Kafka Connect\nDebezium PostgreSQL Source\npostgres-source\nСнимок + чтение WAL" as source #E6F0FA
+queue "Apache Kafka\nБрокер\nТопик на логическую таблицу\npractice.public.*" as kafka #E6F0FA
+component "Kafka Connect / Sink-коннекторы\nelastic-sink — все таблицы\nredis-cards — студенты\nneo4j-graph — учебные связи\nmongo-departments — кафедры\nmongo-organization — иерархия" as sinks #E6F0FA
+database "MongoDB / university\ndepartments — кафедры\norganization — иерархия вуза" as mongo #EDF7EF
+database "Redis\nHash student:<номер зачётки>" as redis #EDF7EF
+database "Neo4j\nУчебный граф\nStudent — SCHEDULED → Lecture" as neo #EDF7EF
+database "Elasticsearch\nИндексы всех 13 таблиц\nlecture_materials — alias" as es #EDF7EF
+rectangle "Schema Registry\nСхемы ключей и значений Avro" as registry #F2ECFA
+rectangle "ZooKeeper\nКоординация Kafka" as zk #F2ECFA
+rectangle "Kafka UI\nlocalhost:18080\nТопики, сообщения, задачи" as ui #F2ECFA
+component "Сервисы отчётов\nЛР1 — посещаемость\nЛР2 — вместимость\nЛР3 — часы группы" as reports #FFF1D6
+component "API Gateway\nПроверка JWT пользователя\nВыпуск сервисного JWT" as gateway #FFF1D6
+rectangle "Swagger UI\nlocalhost:18000/docs" as swagger #FFF1D6
+actor "Пользователь" as user
+
+generator --> pg : INSERT
+pg --> source : Снимок / WAL
+source --> kafka : События r / c / u / d
+kafka --> sinks : Чтение событий
+sinks --> mongo : Кафедры и документ вуза
+sinks --> redis : Карточки студентов
+sinks --> neo : Узлы, связи, назначения
+sinks --> es : Создание / изменение / удаление
+mongo -[hidden]-> reports
+redis -[hidden]-> reports
+neo -[hidden]-> reports
+es -[hidden]-> reports
+reports <-- gateway : HTTP + сервисный JWT
+gateway <-- swagger : Логин / GET отчёта
+swagger <-- user
+
+sinks -[#27804A,dashed,norank]-> pg : SELECT представлений\nNeo4j — назначения\nMongoDB — иерархия
+reports -[#27804A,dashed,norank]-> mongo : ЛР3 — вуз и институт
+reports -[#27804A,dashed,norank]-> redis : ЛР1, ЛР3 — карточки
+reports -[#27804A,dashed,norank]-> neo : ЛР1–3 — связи и назначения
+reports -[#27804A,dashed,norank]-> es : ЛР1 — поиск материалов
+reports -[#27804A,dashed,norank]-> pg : ЛР1–2 — справочники и явки
+
+registry -[hidden]-> source
+zk -[hidden]-> kafka
+kafka -[hidden]-> ui
+source -[#858585,dotted,norank]-> registry : Сериализация Avro
+sinks -[#858585,dotted,norank]-> registry : Схемы Avro для чтения
+registry -[#858585,dotted,norank]-> kafka : Схемы в топике _schemas
+kafka -[#858585,dotted,norank]-> zk : Координация
+ui -[#858585,dotted,norank]-> kafka : Топики и сообщения
+ui -[#858585,dotted,norank]-> sinks : REST Kafka Connect\nСтатусы всех задач
+ui -[#858585,dotted,norank]-> registry : Декодирование Avro
+
+legend bottom
+  Синие стрелки — загрузка, события CDC, запись и вызовы API.
+  Зелёный пунктир — чтение данных. Ответ возвращается вызывающему.
+  Серые точки — схемы сообщений, координация и просмотр состояния.
+  Source и Sink выполняются в одном контейнере Kafka Connect.
+endlegend
+@enduml

@@ -10,7 +10,10 @@ import java.time.LocalDate;
 import java.util.Collection;
 import java.util.Map;
 
-/** Stream Reactor connector with a hash writer for the existing lab API. */
+//получает события изменения студентов из Kafka и поддерживает их карточки в Redis. 
+// Карточка хранится как Redis Hash под ключом:
+//student:23Б1000
+
 public final class StudentCards extends RedisSinkConnector {
     @Override public Class<? extends Task> taskClass() { return HashTask.class; }
 
@@ -21,9 +24,11 @@ public final class StudentCards extends RedisSinkConnector {
 
         @Override public String version() { return "1"; }
         @Override public void start(Map<String, String> config) {
+            //jedis - библиотека для обращения к редису
             redis = new Jedis(config.get("connect.redis.host"), Integer.parseInt(config.get("connect.redis.port")));
             redis.auth(config.get("connect.redis.password"));
         }
+        //обновление карточки (с транзакцией)
         @Override public void put(Collection<SinkRecord> records) {
             for (SinkRecord record : records) {
                 if (record.value() == null) continue;

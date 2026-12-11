@@ -7,8 +7,11 @@ import org.apache.kafka.connect.sink.SinkRecord;
 import org.apache.kafka.connect.transforms.Transformation;
 import java.util.Map;
 
-/** Stable Elasticsearch _id for simple and composite PostgreSQL primary keys. */
-public final class DocumentKey implements Transformation<SinkRecord> {
+// ключ сообщения Kafka в строковый ID документа Elasticsearch
+public final class DocumentKey implements Transformation<SinkRecord> { // контракт преобразования сообщений SinkRecord.
+
+    //На вход приходит исходное сообщение record. 
+    // На выходе возвращается сообщение с преобразованным ключом.
     @Override public SinkRecord apply(SinkRecord record) {
         Struct key = (Struct) record.key();
         String id = key.getString("id");
@@ -17,6 +20,6 @@ public final class DocumentKey implements Transformation<SinkRecord> {
                 record.valueSchema(), record.value(), record.timestamp());
     }
     @Override public void configure(Map<String,?> config) {}
-    @Override public ConfigDef config() { return new ConfigDef(); }
+    @Override public ConfigDef config() { return new ConfigDef(); }//Возвращаем пустое описание настроек
     @Override public void close() {}
 }
